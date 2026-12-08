@@ -17,9 +17,9 @@ with the original Python modules, entry points, author credits and licence.
 The app requirement pins its immutable development source. The original plugin
 releases and existing scientific provenance remain separate.
 
-This is a development preview. The plugin's radial-cutoff identity regression
-is still under scientific review; the app is not ready for release while that
-check fails. See the fork's `EMPA_MAINTENANCE.md` for the proposed correction.
+The preview pins a plugin revision that preserves the spherical orbital and
+cutoff from the SIESTA ION file. Its regression tests compare radial samples,
+quantum labels, cutoffs and occupations for 98 orbitals.
 
 For the SIESTA executable, select this app and Localhost in EMPA Setup. The
 [native catalog and Spack guide](https://github.com/nanotech-empa/aiidalab-alps-files/blob/feature/siesta-runtimes/docs/siesta-installation.md)
