@@ -6,7 +6,7 @@ jobs:
   notebooks:
     runs-on: ubuntu-latest
     env:
-      AIIDA_PATH: ${{ runner.temp }}/siesta-app-tests
+      AIIDA_PATH: ${{ github.workspace }}/.ci-aiida-config
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
