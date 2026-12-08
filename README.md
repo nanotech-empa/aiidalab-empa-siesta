@@ -1,6 +1,36 @@
 # aiidalab-empa-siesta
 AiiDAlab app to run simulations with siesta
 
+## Modern development line
+
+This line continues the existing `newfeatures` application with Python 3.12,
+AiiDA 2.9.4 or newer in the 2.x series, AiiDAlab 26.9 or newer and ipywidgets 8.
+Its compatibility tests use widgets-base 3.0.1. The notebook entry points use
+packaged protocols/examples and the Code registrations selected in EMPA Setup.
+Each submission has its own in-memory protocol registry; it does not overwrite
+files in the installed app. Result callbacks retain UUIDs and reload AiiDA data
+when needed.
+
+The maintained plugin is the
+[EMPA compatibility fork](https://github.com/nanotech-empa/aiida_siesta_plugin),
+with the original Python modules, entry points, author credits and licence.
+The app requirement pins its immutable development source. The original plugin
+releases and existing scientific provenance remain separate.
+
+This is a development preview. The plugin's radial-cutoff identity regression
+is still under scientific review; the app is not ready for release while that
+check fails. See the fork's `EMPA_MAINTENANCE.md` for the proposed correction.
+
+For the SIESTA executable, select this app and Localhost in EMPA Setup. The
+[native catalog and Spack guide](https://github.com/nanotech-empa/aiidalab-alps-files/blob/feature/siesta-runtimes/docs/siesta-installation.md)
+describe ARM64/Intel installation, checked shared MPI providers and Sasha's Tigu
+recipe. Cluster registration awaits its confirmed shared prefix and module.
+
+The compatibility tests cover notebook initialization, the real submission
+builder, result loading and UUID-based callbacks. The inherited FIRE/BROYDEN
+choices, automatic XC selection and STM algorithms need their own scientific
+review; these tests do not qualify those options for production.
+
 ## Software attribution and scientific acknowledgements
 
 Please credit [aiidalab-empa-siesta](https://github.com/nanotech-empa/aiidalab-empa-siesta) and its

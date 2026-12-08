@@ -1,0 +1,178 @@
+"""Exercise the supported widget boundary and packaged protocol defaults."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from empasiesta_tools.runtime import read_protocols, uploaded_files
+
+
+def test_upload_records_preserve_file_bytes():
+    records = ({"name": "Si.psf", "content": memoryview(b"pseudopotential")},)
+    assert list(uploaded_files(records)) == [("Si.psf", b"pseudopotential")]
+
+
+def test_packaged_defaults_are_independent_of_working_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    first = read_protocols()
+    second = read_protocols()
+    first.clear()
+    assert second
+    assert not list(tmp_path.iterdir())
+
+
+def test_comment_and_obsolete_callbacks_reload_by_uuid(aiida_profile):
+    from aiida import orm
+
+    from empasiesta_tools.widgets.comments import CommentsWidget
+    from empasiesta_tools.widgets.obsolete import ObsoleteWidget
+
+    node = orm.Dict({"fixture": True}).store()
+    comments = CommentsWidget(workchain=node.uuid)
+    assert comments.node_uuid == node.uuid
+    assert not hasattr(comments, "node")
+    comments.new_comment.value = "modern callback"
+    comments.on_add_click()
+    assert orm.load_node(node.uuid).base.comments.all()[0].content == "modern callback"
+    obsolete = ObsoleteWidget(workchain=node.uuid)
+    obsolete.on_obsolete_click()
+    assert orm.load_node(node.uuid).base.extras.get("obsolete") is True
+
+
+def test_submission_notebook_initializes_on_supported_runtime(
+    aiida_profile, monkeypatch
+):
+    import requests
+
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda *a, **k: pytest.fail(
+            "Notebook initialization must not download pseudos"
+        ),
+    )
+    notebook = Path(__file__).parents[1] / "submit_geometry_optimization.ipynb"
+    scope = {
+        "jupyter_notebook_url": "http://localhost/submit_geometry_optimization.ipynb",
+        "display": lambda *a, **k: None,
+    }
+    for cell in json.loads(notebook.read_text())["cells"]:
+        if cell["cell_type"] == "code":
+            source = "".join(cell["source"])
+            source = "\n".join(
+                line
+                for line in source.splitlines()
+                if not line.lstrip().startswith("%")
+            )
+            exec(compile(source, str(notebook), "exec"), scope)
+    assert scope["code_input_widget"] is not None
+    assert scope["structure_selector"] is not None
+    from aiida import orm
+    from aiida_pseudo.data.pseudo.psf import PsfData
+    from aiida_pseudo.groups.family.pseudo import PseudoPotentialFamily
+    from ase.build import bulk
+
+    computer = orm.Computer(
+        label="localhost",
+        hostname="localhost",
+        transport_type="core.local",
+        scheduler_type="core.direct",
+    ).store()
+    computer.configure()
+    computer.set_default_mpiprocs_per_machine(1)
+    code = orm.InstalledCode(
+        computer=computer,
+        filepath_executable="/bin/true",
+        default_calc_job_plugin="siesta.siesta",
+        label="siesta-fixture",
+    ).store()
+    pseudo = PsfData(Path(__file__).parents[1] / "pseudos/Si.psf").store()
+    family, _ = PseudoPotentialFamily.collection.get_or_create(label="psf_family")
+    family.add_nodes([pseudo])
+    scope["code_input_widget"].refresh()
+    scope["code_input_widget"].value = code.uuid
+    scope["structure_selector"].input_structure = orm.StructureData(
+        ase=bulk("Si", "diamond", a=5.43)
+    )
+    builder = scope["prepare_geometry_optimization"]()
+    assert builder.code.uuid == code.uuid
+    assert builder.pseudos["Si"].uuid == pseudo.uuid
+    assert builder.metadata.label == "SIESTA_calc"
+
+
+def test_result_files_reload_the_current_calculation(aiida_profile, aiida_localhost):
+    import io
+
+    from aiida import orm
+    from aiida.common import LinkType
+
+    from empasiesta_tools.results import RetrievedFiles
+
+    parent = orm.WorkChainNode(process_type="aiida.workflows:siesta.base").store()
+    files = RetrievedFiles(parent.uuid)
+    assert files.__dict__ == {"uuid": parent.uuid}
+    for index in (1, 2):
+        child = orm.CalcJobNode(
+            computer=aiida_localhost, process_type="aiida.calculations:siesta.siesta"
+        )
+        child.base.links.add_incoming(
+            parent, link_type=LinkType.CALL_CALC, link_label=f"iteration_{index}"
+        )
+        child.store()
+        retrieved = orm.FolderData()
+        retrieved.base.repository.put_object_from_filelike(
+            io.StringIO(str(index)), "current.txt"
+        )
+        retrieved.base.links.add_incoming(
+            child, link_type=LinkType.CREATE, link_label="retrieved"
+        )
+        retrieved.store()
+        with files.open("current.txt") as stream:
+            assert stream.read() == str(index)
+
+
+def test_results_notebook_opens_without_optional_outputs(
+    aiida_profile, aiida_localhost
+):
+    from aiida import orm
+    from aiida.common import LinkType
+    from ase.build import bulk
+
+    structure = orm.StructureData(ase=bulk("Si", "diamond", a=5.43)).store()
+    parent = orm.WorkChainNode(process_type="aiida.workflows:siesta.base")
+    parent.base.links.add_incoming(
+        structure, link_type=LinkType.INPUT_WORK, link_label="structure"
+    )
+    parent.store()
+    parameters = orm.Dict({"E_Fermi": 0.0}).store()
+    parameters.base.links.add_incoming(
+        parent, link_type=LinkType.RETURN, link_label="output_parameters"
+    )
+    child = orm.CalcJobNode(
+        computer=aiida_localhost, process_type="aiida.calculations:siesta.siesta"
+    )
+    child.base.links.add_incoming(
+        parent, link_type=LinkType.CALL_CALC, link_label="iteration_1"
+    )
+    child.store()
+    retrieved = orm.FolderData()
+    retrieved.base.links.add_incoming(
+        child, link_type=LinkType.CREATE, link_label="retrieved"
+    )
+    retrieved.store()
+    notebook = Path(__file__).parents[1] / "view_calc.ipynb"
+    scope = {
+        "jupyter_notebook_url": f"http://localhost/view_calc.ipynb?uuid={parent.uuid}",
+        "display": lambda *a, **k: None,
+    }
+    for cell in json.loads(notebook.read_text())["cells"]:
+        if cell["cell_type"] == "code":
+            source = "\n".join(
+                line
+                for line in "".join(cell["source"]).splitlines()
+                if not line.lstrip().startswith("%")
+            )
+            exec(compile(source, str(notebook), "exec"), scope)
+    assert scope["workchain_uuid"] == parent.uuid
+    assert "workcalc" not in scope

@@ -1,0 +1,21 @@
+name: Modern AiiDAlab compatibility
+
+on: [push, pull_request]
+
+jobs:
+  notebooks:
+    runs-on: ubuntu-latest
+    env:
+      AIIDA_PATH: ${{ runner.temp }}/siesta-app-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the supported notebook boundary
+        run: >-
+          python -m pip install -e '.[tests]'
+          'aiida-core==2.9.4' 'aiidalab-widgets-base==3.0.1'
+          'aiidalab-widgets-empa==0.2.2'
+      - name: Exercise notebooks and callbacks with isolated SQLite storage
+        run: python -m pytest tests -q
