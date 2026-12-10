@@ -11,8 +11,6 @@ submitted_protocol:
     write-forces: 'True'
     xc-authors: PBE
     xc-functional: GGA
-  spin_additions:
-    SpinPolarized: 'False'
   relax_additions:
     md-max-cg-displ: 0.120 Ang
     md-max-force-tol: 0.04 eV/ang
@@ -24,7 +22,7 @@ submitted_protocol:
   basis:
     pao-basis-size: DZP
     pao-energy-shift: 50 meV
-  pseudo_family: psf_family
+  pseudo_family: PseudoDojo/0.4/PBE/SR/standard/psml
   kpoints:
     distance: 0.1
     offset:

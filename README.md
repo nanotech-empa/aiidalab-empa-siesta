@@ -3,6 +3,12 @@ AiiDAlab app to run simulations with siesta
 
 ## Modern development line
 
+Masoumeh Alihosseini developed the SIESTA calculation workbench and results views
+ported here. The workbench includes structure builders, fixed-atom constraints,
+pseudopotential selection and an FDF input preview. The history view opens the
+outputs of a selected calculation, including bands, DOS, PDOS, charges and STM
+when the corresponding files are available.
+
 This line continues the existing `newfeatures` application with Python 3.12,
 AiiDA 2.9.4 or newer in the 2.x series, AiiDAlab 26.9 or newer and ipywidgets 8.
 Its compatibility tests use widgets-base 3.0.1. The notebook entry points use

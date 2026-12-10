@@ -50,6 +50,10 @@ class RetrievedFiles:
     def list_object_names(self):
         return _retrieved(self.uuid).base.repository.list_object_names()
 
+    def get_object_content(self, name, mode="r"):
+        with self.open(name, mode=mode) as stream:
+            return stream.read()
+
     @contextmanager
     def open(self, name, mode="r"):
         retrieved = _retrieved(self.uuid)

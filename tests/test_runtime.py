@@ -8,6 +8,16 @@ import pytest
 from empasiesta_tools.runtime import read_protocols, uploaded_files
 
 
+def test_entry_point_cells_compile_after_ipython_magic_expansion():
+    from IPython.core.inputtransformer2 import TransformerManager
+
+    transform = TransformerManager().transform_cell
+    for notebook in Path(__file__).parents[1].glob("*.ipynb"):
+        for cell in json.loads(notebook.read_text())["cells"]:
+            if cell["cell_type"] == "code":
+                compile(transform("".join(cell["source"])), str(notebook), "exec")
+
+
 def test_upload_records_preserve_file_bytes():
     records = ({"name": "Si.psf", "content": memoryview(b"pseudopotential")},)
     assert list(uploaded_files(records)) == [("Si.psf", b"pseudopotential")]
@@ -87,14 +97,20 @@ def test_submission_notebook_initializes_on_supported_runtime(
         default_calc_job_plugin="siesta.siesta",
         label="siesta-fixture",
     ).store()
-    pseudo = PsfData(Path(__file__).parents[1] / "pseudos/Si.psf").store()
-    family, _ = PseudoPotentialFamily.collection.get_or_create(label="psf_family")
+    pseudo = PsfData(Path(__file__).parents[1] / "empasiesta_tools/nnin_gga_psf/Si.psf").store()
+    family, _ = PseudoPotentialFamily.collection.get_or_create(label="Si_PBE_fixture")
     family.add_nodes([pseudo])
     scope["code_input_widget"].refresh()
     scope["code_input_widget"].value = code.uuid
     scope["structure_selector"].input_structure = orm.StructureData(
         ase=bulk("Si", "diamond", a=5.43)
     )
+    editor = scope["pseudopotential_editor"]
+    editor.mode.value = "existing"
+    editor.refresh_families_button.click()
+    editor.existing_family.value = family.label
+    editor.apply_button.click()
+    assert scope["protocol_registry"][scope["protocol"].value]["pseudo_family"] == family.label
     builder = scope["prepare_geometry_optimization"]()
     assert builder.code.uuid == code.uuid
     assert builder.pseudos["Si"].uuid == pseudo.uuid

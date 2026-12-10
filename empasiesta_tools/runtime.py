@@ -9,7 +9,7 @@ def read_protocols():
     """Load immutable defaults packaged with the app, independently of its path."""
     return yaml.safe_load(
         files("empasiesta_tools")
-        .joinpath("protocols/protocols_registry.yaml")
+        .joinpath("protocols/protocols_defaults.yaml")
         .read_text()
     )
 
