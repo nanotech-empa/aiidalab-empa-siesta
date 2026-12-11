@@ -52,6 +52,27 @@ If the XV is missing or incomplete, start a new workflow with a selected
 structure. For an error requiring different inputs, correct them in a new
 submission.
 
+### Continue with PDOS
+
+Open **History → Continue with PDOS** on a successful calculation. The app
+uses the CalcJob that produced the final electronic results. Open a saved
+PDOS to select atoms and orbitals. This also works for files stored only in
+the work directory. Archived results open even when the computer is offline.
+
+Use **Specify a PDOS request** to change the energy grid (eV relative to the
+Fermi level), Gaussian peak width or k-point sampling. **Check availability**
+checks for a covering result and for work already in progress. With a saved
+HSX, **Compute from HSX** runs an orbital projection on the source computer.
+This path supports unpolarized and collinear spin. It verifies the final
+cell, positions and species and records the sisl version and HSX SHA-256 in
+the resulting PDOS. On a remote computer the batch environment needs Python 3
+with NumPy and sisl. The localhost reference uses sisl 0.20.
+
+When a single-point SCF is necessary, the button states whether it will
+reuse a validated DM. Review the proposed action before submitting. Refresh
+to open the result or see its process identifier. Continuations link to
+the original CalcJob's retrieved folder and record the requested sampling.
+
 ## Software attribution and scientific acknowledgements
 
 Please credit [aiidalab-empa-siesta](https://github.com/nanotech-empa/aiidalab-empa-siesta) and its

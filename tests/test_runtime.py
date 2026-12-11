@@ -49,7 +49,9 @@ def test_history_includes_paused_failed_and_legacy_success(aiida_profile_clean, 
     assert "paused" in html and "failed (exit 301)" in html and "finished OK" in html
     assert "FATAL: test &lt;reason&gt;" in html
     assert f"verdi process report {parents[-1].pk}" in html
-    assert html.count("./view_calc.ipynb") == 1
+    assert html.count("./view_calc.ipynb?pk=") == 1
+    assert html.count("Continue with PDOS") == 1
+    assert f"uuid={parents[0].uuid}&amp;analysis=pdos" in html
 
 
 def test_entry_point_cells_compile_after_ipython_magic_expansion():

@@ -162,6 +162,10 @@ class SearchStructuresWidget(ipw.VBox):
 
             info_lines = [desc_html, *self._status_lines(wc)]
 
+            if wc.is_finished_ok and wc_label in VIEWERS:
+                info_lines.append(f'<a target="_blank" href="./view_calc.ipynb?uuid={wc.uuid}&amp;analysis=pdos">'
+                                  'Continue with PDOS</a>')
+
             # FreeE
             try:
                 free_e = wc.outputs.output_parameters.get_dict().get("FreeE")
