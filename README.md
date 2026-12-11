@@ -37,6 +37,21 @@ builder, result loading and UUID-based callbacks. The inherited FIRE/BROYDEN
 choices, automatic XC selection and STM algorithms need their own scientific
 review; these tests do not qualify those options for production.
 
+### Interrupted geometry optimizations
+
+The workbench allows five automatic walltime resubmissions. Each uses the
+latest complete XV geometry and repeats the SCF from a compatible DM if
+available. If the latest DM is missing, the workflow can use an earlier
+attempt's DM from the same optimization. Otherwise it starts a fresh SCF.
+History shows the calculation that supplied each file.
+
+After the sixth walltime the workflow pauses. Each explicit play permits one
+further attempt. An unhandled failure pauses on its first occurrence. Open
+History for the cause, calculation identifiers and the report command.
+If the XV is missing or incomplete, start a new workflow with a selected
+structure. For an error requiring different inputs, correct them in a new
+submission.
+
 ## Software attribution and scientific acknowledgements
 
 Please credit [aiidalab-empa-siesta](https://github.com/nanotech-empa/aiidalab-empa-siesta) and its

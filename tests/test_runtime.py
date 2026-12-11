@@ -8,6 +8,50 @@ import pytest
 from empasiesta_tools.runtime import read_protocols, uploaded_files
 
 
+def test_history_includes_paused_failed_and_legacy_success(aiida_profile_clean, aiida_localhost):
+    from datetime import timedelta
+    from io import BytesIO
+    from aiida import orm
+    from aiida.common import LinkType, timezone
+    from plumpy import ProcessState
+    from empasiesta_tools.widgets.search_structures_widget import SearchStructuresWidget
+
+    structure = orm.StructureData(cell=[[2, 0, 0], [0, 2, 0], [0, 0, 2]])
+    structure.append_atom(position=[0, 0, 0], symbols="Si")
+    structure.store()
+    structure.base.extras.set("thumbnail", "")
+    parents = []
+    for label, status in [("siesta.base", 0), ("siesta.base", 301), ("siesta.recovery", None)]:
+        wc = orm.WorkChainNode(process_type=f"aiida.workflows:{label}", label="SIESTA_calc")
+        wc.base.links.add_incoming(structure, LinkType.INPUT_WORK, "structure")
+        wc.store()
+        if status is None:
+            wc.set_process_state(ProcessState.RUNNING)
+            wc.pause()
+        else:
+            wc.set_process_state(ProcessState.FINISHED)
+            wc.set_exit_status(status)
+        parents.append(wc)
+    child = orm.CalcJobNode(computer=aiida_localhost, process_type="aiida.calculations:siesta.siesta")
+    child.base.links.add_incoming(wc, LinkType.CALL_CALC, "iteration_01")
+    child.store()
+    child.set_process_state(ProcessState.FINISHED)
+    child.set_exit_status(350)
+    data = orm.FolderData()
+    data.base.repository.put_object_from_filelike(BytesIO(b"FATAL: test <reason>"), "MESSAGES")
+    data.base.links.add_incoming(child, LinkType.CREATE, "retrieved")
+    data.store()
+    widget = SearchStructuresWidget()
+    now = timezone.now()
+    found = widget._find_siesta_workchains(now - timedelta(days=1), now + timedelta(days=1))
+    assert {wc.uuid for wc in found} == {wc.uuid for wc in parents}
+    html = widget._build_workchain_table(found).value
+    assert "paused" in html and "failed (exit 301)" in html and "finished OK" in html
+    assert "FATAL: test &lt;reason&gt;" in html
+    assert f"verdi process report {parents[-1].pk}" in html
+    assert html.count("./view_calc.ipynb") == 1
+
+
 def test_entry_point_cells_compile_after_ipython_magic_expansion():
     from IPython.core.inputtransformer2 import TransformerManager
 
