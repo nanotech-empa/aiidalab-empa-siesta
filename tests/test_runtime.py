@@ -50,9 +50,8 @@ def test_comment_and_obsolete_callbacks_reload_by_uuid(aiida_profile):
     assert orm.load_node(node.uuid).base.extras.get("obsolete") is True
 
 
-def test_submission_notebook_initializes_on_supported_runtime(
-    aiida_profile, monkeypatch
-):
+@pytest.fixture
+def configured_submission(aiida_profile_clean, monkeypatch):
     import requests
 
     monkeypatch.setattr(
@@ -111,10 +110,56 @@ def test_submission_notebook_initializes_on_supported_runtime(
     editor.existing_family.value = family.label
     editor.apply_button.click()
     assert scope["protocol_registry"][scope["protocol"].value]["pseudo_family"] == family.label
+    return scope, code.uuid, pseudo.uuid
+
+
+def test_submission_notebook_initializes_on_supported_runtime(configured_submission):
+    scope, code_uuid, pseudo_uuid = configured_submission
     builder = scope["prepare_geometry_optimization"]()
-    assert builder.code.uuid == code.uuid
-    assert builder.pseudos["Si"].uuid == pseudo.uuid
+    assert builder.code.uuid == code_uuid
+    assert builder.pseudos["Si"].uuid == pseudo_uuid
     assert builder.metadata.label == "SIESTA_calc"
+
+
+def test_fixed_atoms_follow_structure_and_relaxation_mode(configured_submission):
+    from aiida import orm
+    from ase.build import bulk
+
+    scope, _, _ = configured_submission
+    manager = scope["structure_selector"]
+    panel = scope["constraints"]
+    block = "%block Geometry-Constraints"
+    scope["relax_mode"].value = "atoms_only"
+    manager.viewer.supercell = [2, 1, 1]
+    manager.viewer.displayed_selection = [1, 3]
+    panel.fix_button.click()
+    assert panel.status.value == "Fixed atoms (1-based): 2"
+    assert scope["prepare_geometry_optimization"]().parameters[block] == (
+        "\natom 2\n%endblock Geometry-Constraints"
+    )
+    manager.viewer.displayed_selection = [2]
+    panel.fix_button.click()
+    assert panel.fdf_parameters()[block] == "\natom [1 -- 2]\n%endblock Geometry-Constraints"
+    panel.release_button.click()
+    assert panel.status.value == "Fixed atoms (1-based): 2"
+
+    scope["relax_mode"].value = "no_relax"
+    assert block not in scope["prepare_geometry_optimization"]().parameters.get_dict()
+    scope["relax_mode"].value = "variable_cell"
+    assert scope["prepare_geometry_optimization"]().parameters[block] == panel.fdf_parameters()[block]
+
+    # Reordering sites of the same element invalidates the old indices.
+    manager.structure = manager.structure[[1, 0]]
+    assert panel.needs_selection
+    assert scope["prepare_geometry_optimization"]() is None
+    manager.viewer.displayed_selection = [0]
+    panel.fix_button.click()
+    assert panel.fdf_parameters()[block] == "\natom 1\n%endblock Geometry-Constraints"
+
+    manager.input_structure = orm.StructureData(ase=bulk("Si", "diamond", a=5.50))
+    assert panel.needs_selection
+    panel.clear_button.click()
+    assert block not in scope["prepare_geometry_optimization"]().parameters.get_dict()
 
 
 def test_result_files_reload_the_current_calculation(aiida_profile, aiida_localhost):
