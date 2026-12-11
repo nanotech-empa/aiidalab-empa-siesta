@@ -208,6 +208,57 @@ def test_fixed_atoms_follow_structure_and_relaxation_mode(configured_submission)
     assert block not in scope["prepare_geometry_optimization"]().parameters.get_dict()
 
 
+def test_initial_moments_follow_spin_mode_and_unit_cell_sites(configured_submission, tmp_path, monkeypatch):
+    import base64
+    import re
+
+    scope, _, _ = configured_submission
+    manager = scope["structure_selector"]
+    spin = scope["spin_checkbox"]
+    panel = scope["initial_moments"]
+    prepare = scope["prepare_geometry_optimization"]
+    block = "%block DMInitSpin"
+    assert panel.layout.display == "none"
+    spin.value = True
+    assert panel.layout.display != "none"
+    assert block not in prepare().parameters.get_dict()
+
+    manager.viewer.supercell = [2, 1, 1]
+    manager.viewer.displayed_selection = [1, 3]
+    panel.moment.value = -1.5
+    panel.assign_button.click()
+    scope["relax_mode"].value = "no_relax"
+    assert prepare().parameters[block] == "\n2 -1.5\n%endblock DMInitSpin"
+    manager.viewer.displayed_selection = [2]
+    panel.moment.value = 0.0
+    panel.assign_button.click()
+    assert prepare().parameters[block].startswith("\n1 0.0\n")
+    panel.moment.value = 1.5
+    panel.assign_button.click()
+    scope["relax_mode"].value = "atoms_only"
+    assert prepare().parameters[block] == "\n1 1.5\n2 -1.5\n%endblock DMInitSpin"
+
+    monkeypatch.chdir(tmp_path)
+    rendered = []
+    scope["display"] = rendered.append
+    scope["preview_input"](None)
+    encoded = re.search("base64,([^']+)'", rendered[-1].value)[1]
+    fdf = base64.b64decode(encoded).decode().lower()
+    assert re.search(r"%block dm\.?initspin\s*\n1 1\.5\n2 -1\.5\n%endblock dminitspin", fdf)
+
+    panel.remove_button.click()
+    assert prepare().parameters[block] == "\n2 -1.5\n%endblock DMInitSpin"
+    spin.value = False
+    assert block not in prepare().parameters.get_dict()
+    manager.structure = manager.structure[[1, 0]]
+    assert panel.needs_selection
+    assert prepare() is not None
+    spin.value = True
+    assert prepare() is None
+    panel.default_button.click()
+    assert block not in prepare().parameters.get_dict()
+
+
 def test_result_files_reload_the_current_calculation(aiida_profile, aiida_localhost):
     import io
 
