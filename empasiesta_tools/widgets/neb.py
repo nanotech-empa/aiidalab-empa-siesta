@@ -19,6 +19,8 @@ def submission_panel(manager, prepare, constraints):
         return ipw.HTML(
             "Install the Empa Surfaces app with its NEB replica editor to prepare this path."
         )
+    if not hasattr(NebWidget, "validate_replicas"):
+        return ipw.HTML("Update the Empa Surfaces app to a version with the NEB replica editor.")
     editor = NebWidget()
     editor.structure_manager = manager
     style = {"description_width": "initial"}
@@ -32,9 +34,6 @@ def submission_panel(manager, prepare, constraints):
     spring = ipw.FloatText(value=1.0, description="Spring (eV/Å²)", style=style)
     tolerance = ipw.FloatText(
         value=0.04, description="Force tolerance (eV/Å)", style=style
-    )
-    steps = ipw.IntText(
-        value=500, description="Maximum SIESTA geometry evaluations", style=style
     )
     flos = ipw.Text(
         description="FLOS directory on computer",
@@ -64,7 +63,6 @@ def submission_panel(manager, prepare, constraints):
                 images.value,
                 spring.value,
                 tolerance.value,
-                steps.value,
                 root,
                 constraints.fdf_parameters(),
                 constraints.fixed_indices,
@@ -89,7 +87,6 @@ def submission_panel(manager, prepare, constraints):
             images,
             spring,
             tolerance,
-            steps,
             flos,
             submit_button,
             status,

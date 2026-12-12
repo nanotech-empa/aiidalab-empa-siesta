@@ -94,8 +94,8 @@ selects and interpolates structures. Keep atom order, kinds, cell and periodic
 boundaries consistent across the path. Cartesian interpolation uses the supplied
 coordinates directly. Use zero interpolated images to submit an explicit path.
 Load the initial endpoint in the main viewer to assign the common electronic
-settings, spin and fixed atoms. The geometry-evaluation limit counts SIESTA
-evaluations across images. The native Lua driver controls the optimization.
+settings, spin and fixed atoms. The native Lua driver runs to the selected
+force tolerance within the walltime requested in the resource settings.
 
 The calculation computer needs a Lua-enabled SIESTA and FLOS, including its
 middleclass submodule. The tested localhost installation uses the following

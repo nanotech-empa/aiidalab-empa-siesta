@@ -78,7 +78,6 @@ def neb_builder(
     intermediates,
     spring,
     tolerance,
-    evaluations,
     flos_dir,
     fixed_params,
     fixed_indices,
@@ -104,14 +103,8 @@ def neb_builder(
             raise ValueError(
                 "Fixed atoms must occupy the same positions in every replica."
             )
-    if (
-        not np.isfinite([spring, tolerance]).all()
-        or min(spring, tolerance) <= 0
-        or evaluations < 1
-    ):
-        raise ValueError(
-            "The spring, force tolerance and evaluation limit must be positive."
-        )
+    if not np.isfinite([spring, tolerance]).all() or min(spring, tolerance) <= 0:
+        raise ValueError("The spring and force tolerance must be positive.")
     opts = base.options.get_dict()
     if base.code.with_mpi is not None:
         opts["withmpi"] = base.code.with_mpi
@@ -152,7 +145,6 @@ def neb_builder(
     params.update(fixed_params)
     params.update(
         {
-            "MD-Steps": evaluations,
             "MD-MaxForceTol": f"{tolerance} eV/Ang",
             "DM-History-Depth": 0,
         }
