@@ -130,6 +130,17 @@ the stability window starts again. History shows both ranges and the maximum NEB
 criterion ended the workflow. Earlier native NEBs retain their original
 outputs and can still be opened from History.
 
+### AI assistant
+
+Open **AI assistant** in New calculation, Calculation History, or a result viewer. The panel uses the
+shared AiiDAlab AI Assistant when installed. It can read the visible draft, load a stored structure,
+set starting moments and constraints, and help interpret the selected result. Use the notebook's
+native preview, availability check and submission controls to run calculations.
+
+The **Skills** panel supports `siesta-workbench` for SCF and relaxation, `siesta-analysis` for
+saved PDOS, fat bands and STM, and `siesta-neb` for paths, walltime recovery and barrier convergence.
+The [app guide](docs/agents/siesta.md) lists the available pages and conversation handoffs.
+
 ## Software attribution and scientific acknowledgements
 
 Please credit [aiidalab-empa-siesta](https://github.com/nanotech-empa/aiidalab-empa-siesta) and its

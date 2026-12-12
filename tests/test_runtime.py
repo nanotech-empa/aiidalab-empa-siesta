@@ -334,3 +334,25 @@ def test_results_notebook_opens_without_optional_outputs(
             exec(compile(source, str(notebook), "exec"), scope)
     assert scope["workchain_uuid"] == parent.uuid
     assert "workcalc" not in scope
+
+
+def test_assistant_edits_native_draft_and_rejects_stale_revision(configured_submission):
+    tools = pytest.importorskip("aiidalab_ai_assistant.tools")
+    scope, code_uuid, _ = configured_submission
+    adapter = scope["chat"]._factory()
+    registry = tools.ToolRegistry()
+    adapter.register(registry)
+    before = registry.call("app_get_state", {})
+    assert before["fields"]["code_uuid"] == code_uuid
+    assert before["context"]["formula"].startswith("Si")
+    assert not before["execution_actions"]
+    reply = registry.call("app_update_draft", {
+        "expected_revision": before["revision"], "fields": {"spin_polarized": True, "description": "Spin test"},
+    })
+    assert reply["state"]["fields"]["spin_polarized"]
+    assert scope["workflow_description"].value == "Spin test"
+    stale = registry.call("app_update_draft", {"expected_revision": before["revision"], "fields": {"spin_polarized": False}})
+    assert "error" in stale and scope["spin_checkbox"].value
+    state = registry.call("app_select_atoms", {"expected_revision": reply["state"]["revision"], "indices": [1]})["state"]
+    result = registry.call("app_prepare_action", {"expected_revision": state["revision"], "action": "assign_starting_moment"})
+    assert "1 1.0" in result["state"]["context"]["initial_spin_block"]["%block DMInitSpin"]

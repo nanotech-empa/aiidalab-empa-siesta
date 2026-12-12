@@ -87,7 +87,7 @@ def submission_panel(manager, prepare, constraints):
             submit_button.disabled = False
 
     submit_button.on_click(run)
-    return ipw.VBox(
+    form = ipw.VBox(
         [
             ipw.HTML(
                 "Choose endpoints with matching site order and cell. Use consistent periodic images "
@@ -110,6 +110,11 @@ def submission_panel(manager, prepare, constraints):
             status,
         ]
     )
+    form.draft_fields = {
+        "neb_interpolated_images": images, "neb_spring_ev_ang2": spring, "neb_force_tol_ev_ang": tolerance,
+        "neb_walltime_restarts": retries, "neb_barrier_tol_ev": threshold,
+    }
+    return form
 
 
 def result_widget(identifier):
@@ -144,10 +149,13 @@ def result_widget(identifier):
         path = valid[-1].outputs.path
     else:
         state = "paused" if work.paused else work.process_state.value
-        return ipw.HTML(
+        widget = ipw.HTML(
             f"NEB {work.pk} · {escape(state)} · "
             f"{detail or escape(work.process_status or work.exit_message or 'Reload to check progress.')}"
         )
+        widget.checkpoint_summary = {"process_uuid": work.uuid, "state": state,
+                                     "message": info["reason"] if detail else work.process_status or work.exit_message}
+        return widget
     path_uuid = path.uuid
     jobs = [node for node in work.called if isinstance(node, orm.CalcJobNode)]
     converged = False
@@ -276,4 +284,18 @@ def result_widget(identifier):
             )
 
     thumbnails.on_click(show_overview)
-    return ipw.VBox([status, graph, image, viewer, *monitor, thumbnails, overview])
+    widget = ipw.VBox([status, graph, image, viewer, *monitor, thumbnails, overview])
+    widget.checkpoint_summary = {
+        "process_uuid": work.uuid, "path_uuid": path_uuid, "state": state,
+        "attempts": len(jobs), "iteration": path.base.attributes.get("neb_iterations"),
+        "barrier_forward_ev": float(forward), "barrier_reverse_ev": float(reverse),
+        "max_internal_force_ev_ang": float(max(forces[1:-1])),
+        "highest_energy_at_endpoint": int(np.argmax(energies)) in (0, len(energies) - 1),
+    }
+    if valid:
+        widget.checkpoint_summary.update(
+            ranges_ev=decision["ranges_ev"], threshold_ev=decision["threshold_ev"],
+            native_force_converged=converged, latest_assessment=segments[-1].outputs.status.uuid,
+            checkpoint_assessment=valid[-1].outputs.status.uuid,
+        )
+    return widget
