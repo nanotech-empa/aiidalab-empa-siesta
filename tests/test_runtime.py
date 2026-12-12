@@ -1,0 +1,336 @@
+"""Exercise the supported widget boundary and packaged protocol defaults."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from empasiesta_tools.runtime import read_protocols, uploaded_files
+
+
+def test_history_includes_paused_failed_and_legacy_success(aiida_profile_clean, aiida_localhost):
+    from datetime import timedelta
+    from io import BytesIO
+    from aiida import orm
+    from aiida.common import LinkType, timezone
+    from plumpy import ProcessState
+    from empasiesta_tools.widgets.search_structures_widget import SearchStructuresWidget
+
+    structure = orm.StructureData(cell=[[2, 0, 0], [0, 2, 0], [0, 0, 2]])
+    structure.append_atom(position=[0, 0, 0], symbols="Si")
+    structure.store()
+    structure.base.extras.set("thumbnail", "")
+    parents = []
+    for label, status in [("siesta.base", 0), ("siesta.base", 301), ("siesta.recovery", None)]:
+        wc = orm.WorkChainNode(process_type=f"aiida.workflows:{label}", label="SIESTA_calc")
+        wc.base.links.add_incoming(structure, LinkType.INPUT_WORK, "structure")
+        wc.store()
+        if status is None:
+            wc.set_process_state(ProcessState.RUNNING)
+            wc.pause()
+        else:
+            wc.set_process_state(ProcessState.FINISHED)
+            wc.set_exit_status(status)
+        parents.append(wc)
+    child = orm.CalcJobNode(computer=aiida_localhost, process_type="aiida.calculations:siesta.siesta")
+    child.base.links.add_incoming(wc, LinkType.CALL_CALC, "iteration_01")
+    child.store()
+    child.set_process_state(ProcessState.FINISHED)
+    child.set_exit_status(350)
+    data = orm.FolderData()
+    data.base.repository.put_object_from_filelike(BytesIO(b"FATAL: test <reason>"), "MESSAGES")
+    data.base.links.add_incoming(child, LinkType.CREATE, "retrieved")
+    data.store()
+    widget = SearchStructuresWidget()
+    now = timezone.now()
+    found = widget._find_siesta_workchains(now - timedelta(days=1), now + timedelta(days=1))
+    assert {wc.uuid for wc in found} == {wc.uuid for wc in parents}
+    html = widget._build_workchain_table(found).value
+    assert "paused" in html and "failed (exit 301)" in html and "finished OK" in html
+    assert "FATAL: test &lt;reason&gt;" in html
+    assert f"verdi process report {parents[-1].pk}" in html
+    assert html.count("./view_calc.ipynb?pk=") == 1
+    assert html.count("Continue with PDOS") == 1
+    assert f"uuid={parents[0].uuid}&amp;analysis=pdos" in html
+
+
+def test_entry_point_cells_compile_after_ipython_magic_expansion():
+    from IPython.core.inputtransformer2 import TransformerManager
+
+    transform = TransformerManager().transform_cell
+    for notebook in Path(__file__).parents[1].glob("*.ipynb"):
+        for cell in json.loads(notebook.read_text())["cells"]:
+            if cell["cell_type"] == "code":
+                compile(transform("".join(cell["source"])), str(notebook), "exec")
+
+
+def test_upload_records_preserve_file_bytes():
+    records = ({"name": "Si.psf", "content": memoryview(b"pseudopotential")},)
+    assert list(uploaded_files(records)) == [("Si.psf", b"pseudopotential")]
+
+
+def test_packaged_defaults_are_independent_of_working_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    first = read_protocols()
+    second = read_protocols()
+    first.clear()
+    assert second
+    assert not list(tmp_path.iterdir())
+
+
+def test_comment_and_obsolete_callbacks_reload_by_uuid(aiida_profile):
+    from aiida import orm
+
+    from empasiesta_tools.widgets.comments import CommentsWidget
+    from empasiesta_tools.widgets.obsolete import ObsoleteWidget
+
+    node = orm.Dict({"fixture": True}).store()
+    comments = CommentsWidget(workchain=node.uuid)
+    assert comments.node_uuid == node.uuid
+    assert not hasattr(comments, "node")
+    comments.new_comment.value = "modern callback"
+    comments.on_add_click()
+    assert orm.load_node(node.uuid).base.comments.all()[0].content == "modern callback"
+    obsolete = ObsoleteWidget(workchain=node.uuid)
+    obsolete.on_obsolete_click()
+    assert orm.load_node(node.uuid).base.extras.get("obsolete") is True
+
+
+@pytest.fixture
+def configured_submission(aiida_profile_clean, monkeypatch):
+    import requests
+
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda *a, **k: pytest.fail(
+            "Notebook initialization must not download pseudos"
+        ),
+    )
+    notebook = Path(__file__).parents[1] / "submit_geometry_optimization.ipynb"
+    scope = {
+        "jupyter_notebook_url": "http://localhost/submit_geometry_optimization.ipynb",
+        "display": lambda *a, **k: None,
+    }
+    for cell in json.loads(notebook.read_text())["cells"]:
+        if cell["cell_type"] == "code":
+            source = "".join(cell["source"])
+            source = "\n".join(
+                line
+                for line in source.splitlines()
+                if not line.lstrip().startswith("%")
+            )
+            exec(compile(source, str(notebook), "exec"), scope)
+    assert scope["code_input_widget"] is not None
+    assert scope["structure_selector"] is not None
+    from aiida import orm
+    from aiida_pseudo.data.pseudo.psf import PsfData
+    from aiida_pseudo.groups.family.pseudo import PseudoPotentialFamily
+    from ase.build import bulk
+
+    computer = orm.Computer(
+        label="localhost",
+        hostname="localhost",
+        transport_type="core.local",
+        scheduler_type="core.direct",
+    ).store()
+    computer.configure()
+    computer.set_default_mpiprocs_per_machine(1)
+    code = orm.InstalledCode(
+        computer=computer,
+        filepath_executable="/bin/true",
+        default_calc_job_plugin="siesta.siesta",
+        label="siesta-fixture",
+    ).store()
+    pseudo = PsfData(Path(__file__).parents[1] / "empasiesta_tools/nnin_gga_psf/Si.psf").store()
+    family, _ = PseudoPotentialFamily.collection.get_or_create(label="Si_PBE_fixture")
+    family.add_nodes([pseudo])
+    scope["code_input_widget"].refresh()
+    scope["code_input_widget"].value = code.uuid
+    scope["structure_selector"].input_structure = orm.StructureData(
+        ase=bulk("Si", "diamond", a=5.43)
+    )
+    editor = scope["pseudopotential_editor"]
+    editor.mode.value = "existing"
+    editor.refresh_families_button.click()
+    editor.existing_family.value = family.label
+    editor.apply_button.click()
+    assert scope["protocol_registry"][scope["protocol"].value]["pseudo_family"] == family.label
+    return scope, code.uuid, pseudo.uuid
+
+
+def test_submission_notebook_initializes_on_supported_runtime(configured_submission):
+    scope, code_uuid, pseudo_uuid = configured_submission
+    builder = scope["prepare_geometry_optimization"]()
+    assert builder.code.uuid == code_uuid
+    assert builder.pseudos["Si"].uuid == pseudo_uuid
+    assert builder.metadata.label == "SIESTA_calc"
+
+
+def test_fixed_atoms_follow_structure_and_relaxation_mode(configured_submission):
+    from aiida import orm
+    from ase.build import bulk
+
+    scope, _, _ = configured_submission
+    manager = scope["structure_selector"]
+    panel = scope["constraints"]
+    block = "%block Geometry-Constraints"
+    scope["relax_mode"].value = "atoms_only"
+    manager.viewer.supercell = [2, 1, 1]
+    manager.viewer.displayed_selection = [1, 3]
+    panel.fix_button.click()
+    assert panel.status.value == "Fixed atoms (1-based): 2"
+    assert scope["prepare_geometry_optimization"]().parameters[block] == (
+        "\natom 2\n%endblock Geometry-Constraints"
+    )
+    manager.viewer.displayed_selection = [2]
+    panel.fix_button.click()
+    assert panel.fdf_parameters()[block] == "\natom [1 -- 2]\n%endblock Geometry-Constraints"
+    panel.release_button.click()
+    assert panel.status.value == "Fixed atoms (1-based): 2"
+
+    scope["relax_mode"].value = "no_relax"
+    assert block not in scope["prepare_geometry_optimization"]().parameters.get_dict()
+    scope["relax_mode"].value = "variable_cell"
+    assert scope["prepare_geometry_optimization"]().parameters[block] == panel.fdf_parameters()[block]
+
+    # Reordering sites of the same element invalidates the old indices.
+    manager.structure = manager.structure[[1, 0]]
+    assert panel.needs_selection
+    assert scope["prepare_geometry_optimization"]() is None
+    manager.viewer.displayed_selection = [0]
+    panel.fix_button.click()
+    assert panel.fdf_parameters()[block] == "\natom 1\n%endblock Geometry-Constraints"
+
+    manager.input_structure = orm.StructureData(ase=bulk("Si", "diamond", a=5.50))
+    assert panel.needs_selection
+    panel.clear_button.click()
+    assert block not in scope["prepare_geometry_optimization"]().parameters.get_dict()
+
+
+def test_initial_moments_follow_spin_mode_and_unit_cell_sites(configured_submission, tmp_path, monkeypatch):
+    import base64
+    import re
+
+    scope, _, _ = configured_submission
+    manager = scope["structure_selector"]
+    spin = scope["spin_checkbox"]
+    panel = scope["initial_moments"]
+    prepare = scope["prepare_geometry_optimization"]
+    block = "%block DMInitSpin"
+    assert panel.layout.display == "none"
+    spin.value = True
+    assert panel.layout.display != "none"
+    assert block not in prepare().parameters.get_dict()
+
+    manager.viewer.supercell = [2, 1, 1]
+    manager.viewer.displayed_selection = [1, 3]
+    panel.moment.value = -1.5
+    panel.assign_button.click()
+    scope["relax_mode"].value = "no_relax"
+    assert prepare().parameters[block] == "\n2 -1.5\n%endblock DMInitSpin"
+    manager.viewer.displayed_selection = [2]
+    panel.moment.value = 0.0
+    panel.assign_button.click()
+    assert prepare().parameters[block].startswith("\n1 0.0\n")
+    panel.moment.value = 1.5
+    panel.assign_button.click()
+    scope["relax_mode"].value = "atoms_only"
+    assert prepare().parameters[block] == "\n1 1.5\n2 -1.5\n%endblock DMInitSpin"
+
+    monkeypatch.chdir(tmp_path)
+    rendered = []
+    scope["display"] = rendered.append
+    scope["preview_input"](None)
+    encoded = re.search("base64,([^']+)'", rendered[-1].value)[1]
+    fdf = base64.b64decode(encoded).decode().lower()
+    assert re.search(r"%block dm\.?initspin\s*\n1 1\.5\n2 -1\.5\n%endblock dminitspin", fdf)
+
+    panel.remove_button.click()
+    assert prepare().parameters[block] == "\n2 -1.5\n%endblock DMInitSpin"
+    spin.value = False
+    assert block not in prepare().parameters.get_dict()
+    manager.structure = manager.structure[[1, 0]]
+    assert panel.needs_selection
+    assert prepare() is not None
+    spin.value = True
+    assert prepare() is None
+    panel.default_button.click()
+    assert block not in prepare().parameters.get_dict()
+
+
+def test_result_files_reload_the_current_calculation(aiida_profile, aiida_localhost):
+    import io
+
+    from aiida import orm
+    from aiida.common import LinkType
+
+    from empasiesta_tools.results import RetrievedFiles
+
+    parent = orm.WorkChainNode(process_type="aiida.workflows:siesta.base").store()
+    files = RetrievedFiles(parent.uuid)
+    assert files.__dict__ == {"uuid": parent.uuid}
+    for index in (1, 2):
+        child = orm.CalcJobNode(
+            computer=aiida_localhost, process_type="aiida.calculations:siesta.siesta"
+        )
+        child.base.links.add_incoming(
+            parent, link_type=LinkType.CALL_CALC, link_label=f"iteration_{index}"
+        )
+        child.store()
+        retrieved = orm.FolderData()
+        retrieved.base.repository.put_object_from_filelike(
+            io.StringIO(str(index)), "current.txt"
+        )
+        retrieved.base.links.add_incoming(
+            child, link_type=LinkType.CREATE, link_label="retrieved"
+        )
+        retrieved.store()
+        with files.open("current.txt") as stream:
+            assert stream.read() == str(index)
+
+
+def test_results_notebook_opens_without_optional_outputs(
+    aiida_profile, aiida_localhost
+):
+    from aiida import orm
+    from aiida.common import LinkType
+    from ase.build import bulk
+
+    structure = orm.StructureData(ase=bulk("Si", "diamond", a=5.43)).store()
+    parent = orm.WorkChainNode(process_type="aiida.workflows:siesta.base")
+    parent.base.links.add_incoming(
+        structure, link_type=LinkType.INPUT_WORK, link_label="structure"
+    )
+    parent.store()
+    parameters = orm.Dict({"E_Fermi": 0.0}).store()
+    parameters.base.links.add_incoming(
+        parent, link_type=LinkType.RETURN, link_label="output_parameters"
+    )
+    child = orm.CalcJobNode(
+        computer=aiida_localhost, process_type="aiida.calculations:siesta.siesta"
+    )
+    child.base.links.add_incoming(
+        parent, link_type=LinkType.CALL_CALC, link_label="iteration_1"
+    )
+    child.store()
+    retrieved = orm.FolderData()
+    retrieved.base.links.add_incoming(
+        child, link_type=LinkType.CREATE, link_label="retrieved"
+    )
+    retrieved.store()
+    notebook = Path(__file__).parents[1] / "view_calc.ipynb"
+    scope = {
+        "jupyter_notebook_url": f"http://localhost/view_calc.ipynb?uuid={parent.uuid}",
+        "display": lambda *a, **k: None,
+    }
+    for cell in json.loads(notebook.read_text())["cells"]:
+        if cell["cell_type"] == "code":
+            source = "\n".join(
+                line
+                for line in "".join(cell["source"]).splitlines()
+                if not line.lstrip().startswith("%")
+            )
+            exec(compile(source, str(notebook), "exec"), scope)
+    assert scope["workchain_uuid"] == parent.uuid
+    assert "workcalc" not in scope

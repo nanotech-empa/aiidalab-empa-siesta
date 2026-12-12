@@ -1,0 +1,130 @@
+standard:
+  description: automatically generated
+  parameters:
+    Save-HS: 'true'
+    SaveDOS: 'true'
+    electronic-temperature: 25 meV
+    max-scf-iterations: '100'
+    mesh-cutoff: 350 Ry
+    scf-dm-tolerance: 1e-05
+    scf-mixer-history: '7'
+    scf-mixer-weight: '0.1'
+    solution-method: diagon
+    write-forces: .True.
+    xc-authors: PBE
+    xc-functional: GGA
+    '%block projected-density-of-states': '
+
+      -6.0 -1.5 0.05 350 eV
+
+      %endblock projected-density-of-states'
+    '%block PDOS_kgrid_Monkhorst_Pack': '
+
+      1   0   0   0.0
+
+      0   1   0   0.0
+
+      0   0   1   0.0
+
+      %endblock PDOS_kgrid_Monkhorst_Pack'
+  basis:
+    pao-basis-size: DZP
+    pao-energy-shift: 50 meV
+  pseudo_family: PseudoDojo/0.4/PBE/SR/standard/psml
+  kpoints:
+    distance: 0.4
+    offset:
+    - 0.0
+    - 0.0
+    - 0.0
+fast:
+  description: automatically generated
+  parameters:
+    Save-HS: 'true'
+    SaveDOS: 'true'
+    electronic-temperature: 25 meV
+    max-scf-iterations: '100'
+    mesh-cutoff: 350 Ry
+    scf-dm-tolerance: 1e-05
+    scf-mixer-history: '7'
+    scf-mixer-weight: '0.1'
+    solution-method: diagon
+    write-forces: .True.
+    xc-authors: PBE
+    xc-functional: GGA
+    BandsSave: 'true'
+    WriteBands: 'true'
+    BandLinesScale: ReciprocalLatticeVectors
+    WFS-Write-For-Bands: T
+    Wfs-band-min: 1
+    Wfs-band-max: 8
+    '%block local-density-of-states': '
+
+      -4.06 -3.66 eV
+
+      %endblock local-density-of-states'
+    '%block projected-density-of-states': '
+
+      -6.0 -1.5 0.05 350 eV
+
+      %endblock projected-density-of-states'
+    '%block PDOS_kgrid_Monkhorst_Pack': '
+
+      1   0   0   0.0
+
+      0   1   0   0.0
+
+      0   0   1   0.0
+
+      %endblock PDOS_kgrid_Monkhorst_Pack'
+    DFTD3: true
+    DFTD3-UseXCDefaults: true
+  basis:
+    pao-basis-size: DZP
+    pao-energy-shift: 50 meV
+  pseudo_family: PseudoDojo/0.4/PBE/SR/standard/psml
+  kpoints:
+    distance: 1.1
+    offset:
+    - 0.0
+    - 0.0
+    - 0.0
+precise:
+  description: automatically generated
+  parameters:
+    Save-HS: 'true'
+    SaveDOS: 'true'
+    electronic-temperature: 25 meV
+    max-scf-iterations: '100'
+    mesh-cutoff: 450 Ry
+    scf-dm-tolerance: 1e-07
+    scf-mixer-history: '7'
+    scf-mixer-weight: '0.1'
+    solution-method: diagon
+    write-forces: 'True'
+    xc-authors: PBE
+    xc-functional: GGA
+    '%block projected-density-of-states': '
+
+      -6.0 -1.5 0.05 350 eV
+
+      %endblock projected-density-of-states'
+    '%block PDOS_kgrid_Monkhorst_Pack': '
+
+      1   0   0   0.0
+
+      0   1   0   0.0
+
+      0   0   1   0.0
+
+      %endblock PDOS_kgrid_Monkhorst_Pack'
+  basis:
+    pao-basis-size: DZP
+    pao-energy-shift: 20 meV
+  pseudo_family: PseudoDojo/0.4/PBE/SR/standard/psml
+  kpoints:
+    distance: 0.05
+    offset:
+    - 0.0
+    - 0.0
+    - 0.0

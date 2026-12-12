@@ -1,6 +1,135 @@
 # aiidalab-empa-siesta
 AiiDAlab app to run simulations with siesta
 
+## Modern development line
+
+Masoumeh Alihosseini developed the SIESTA calculation workbench and results views
+ported here. The workbench includes structure builders, fixed-atom constraints,
+pseudopotential selection and an FDF input preview. The history view opens the
+outputs of a selected calculation, including bands, DOS, PDOS, charges and STM
+when the corresponding files are available.
+
+This line continues the existing `newfeatures` application with Python 3.12,
+AiiDA 2.9.4 or newer in the 2.x series, AiiDAlab 26.9 or newer and ipywidgets 8.
+Its compatibility tests use widgets-base 3.0.1. The notebook entry points use
+packaged protocols/examples and the Code registrations selected in EMPA Setup.
+Each submission has its own in-memory protocol registry; it does not overwrite
+files in the installed app. Result callbacks retain UUIDs and reload AiiDA data
+when needed.
+
+The maintained plugin is the
+[EMPA compatibility fork](https://github.com/nanotech-empa/aiida_siesta_plugin),
+with the original Python modules, entry points, author credits and licence.
+The app requirement pins its immutable development source. The original plugin
+releases and existing scientific provenance remain separate.
+
+The preview pins a plugin revision that preserves the spherical orbital and
+cutoff from the SIESTA ION file. Its regression tests compare radial samples,
+quantum labels, cutoffs and occupations for 98 orbitals.
+
+For the SIESTA executable, select this app and Localhost in EMPA Setup. The
+[native catalog and Spack guide](https://github.com/nanotech-empa/aiidalab-alps-files/blob/feature/siesta-runtimes/docs/siesta-installation.md)
+describe ARM64/Intel installation, checked shared MPI providers and Sasha's Tigu
+recipe. Cluster registration awaits its confirmed shared prefix and module.
+
+The compatibility tests cover notebook initialization, the real submission
+builder, result loading and UUID-based callbacks. The inherited FIRE/BROYDEN
+choices, automatic XC selection and STM algorithms need their own scientific
+review; these tests do not qualify those options for production.
+
+### Interrupted geometry optimizations
+
+The workbench allows five automatic walltime resubmissions. Each uses the
+latest complete XV geometry and repeats the SCF from a compatible DM if
+available. If the latest DM is missing, the workflow can use an earlier
+attempt's DM from the same optimization. Otherwise it starts a fresh SCF.
+History shows the calculation that supplied each file.
+
+After the sixth walltime the workflow pauses. Each explicit play permits one
+further attempt. An unhandled failure pauses on its first occurrence. Open
+History for the cause, calculation identifiers and the report command.
+If the XV is missing or incomplete, start a new workflow with a selected
+structure. For an error requiring different inputs, correct them in a new
+submission.
+
+### Continue with PDOS
+
+Open **History → Continue with PDOS** on a successful calculation. The app
+uses the CalcJob that produced the final electronic results. Open a saved
+PDOS to select atoms and orbitals. This also works for files stored only in
+the work directory. Archived results open even when the computer is offline.
+
+Use **Specify a PDOS request** to change the energy grid (eV relative to the
+Fermi level), Gaussian peak width or k-point sampling. **Check availability**
+checks for a covering result and for work already in progress. With a saved
+HSX, **Compute from HSX** runs an orbital projection on the source computer.
+This path supports unpolarized and collinear spin. It verifies the final
+cell, positions and species and records the sisl version and HSX SHA-256 in
+the resulting PDOS. On a remote computer the batch environment needs Python 3
+with NumPy and sisl. The localhost reference uses sisl 0.20.
+
+When a single-point SCF is necessary, the button states whether it will
+reuse a validated DM. Review the proposed action before submitting. Refresh
+to open the result or see its process identifier. Continuations link to
+the original CalcJob's retrieved folder and record the requested sampling.
+
+### Fat bands and STM from history
+
+**Calculation History → Fat bands** accepts a path in fractional reciprocal
+coordinates and a band range. A matching archived projection opens directly.
+An unfolded HSX can serve multiple paths. A Γ-folded Hamiltonian requires one
+fixed-geometry SCF to archive an unfolded HSX for later use. The plot displays
+signed orbital Mulliken weights, selectable by site and angular momentum, for
+unpolarized or collinear calculations.
+
+**Calculation History → STM** accepts an integrated LDOS window in eV relative
+to the Fermi energy. A matching LDOS opens from the archive or work directory.
+For a new window, review the proposed single-point SCF and its DM availability.
+The map viewer supports scalar and collinear LDOS on a slab parallel to xy.
+
+### Native SIESTA nudged elastic band
+
+In **New calculation → Native SIESTA NEB**, the Empa Surfaces replica editor
+selects and interpolates structures. Keep atom order, kinds, cell and periodic
+boundaries consistent across the path. Cartesian interpolation uses the supplied
+coordinates directly. Use zero interpolated images to submit an explicit path.
+Load the initial endpoint in the main viewer to assign the common electronic
+settings, spin and fixed atoms. The native Lua driver runs to the selected
+force tolerance within the walltime requested in the resource settings.
+
+The calculation computer needs a Lua-enabled SIESTA and FLOS, including its
+middleclass submodule. The tested localhost installation uses the following
+command, run once in the notebook terminal.
+
+```bash
+git clone --branch v0.2.2 --recurse-submodules https://github.com/siesta-project/flos.git ~/opt/flos-0.2.2
+```
+
+For another computer, set the FLOS directory there or make the module available
+in its batch Lua path. The path builder needs the NEB replica editor from the
+[Empa Surfaces app](https://github.com/nanotech-empa/aiidalab-empa-surfaces).
+Open the calculation in History to inspect the sampled energy profile, both
+directional barriers, forces, individual structures and convergence status.
+New NEBs checkpoint all images together after each complete FLOS iteration.
+After a confirmed walltime the workflow validates the checkpoint against
+NEB.results, per-image SCF convergence, energies and the native force report.
+It restarts from that path, retaining the climbing-image iteration counter.
+Each segment reinitializes the optimizer and the per-image electronic guesses.
+The default budget is five automatic walltime restarts. At the limit the
+workflow pauses. Playing it grants one more attempt. An unhandled failure
+pauses immediately. A missing or inconsistent checkpoint requires inspection.
+
+For force convergence alone, leave **Barrier tolerance (eV)** empty. Entering
+a positive tolerance also permits acceptance at a walltime if both directional
+barriers satisfy it. For each of the last three consecutive verified profiles
+after the FLOS climbing-image warmup, the forward barrier is the highest image
+energy minus the initial energy, and the reverse barrier uses the final energy.
+The range of each series must fit the tolerance. A repeated checkpoint counts
+once. If fresh SCFs change the replica energies at the repeated geometry,
+the stability window starts again. History shows both ranges and the maximum NEB force and identifies which
+criterion ended the workflow. Earlier native NEBs retain their original
+outputs and can still be opened from History.
+
 ## Software attribution and scientific acknowledgements
 
 Please credit [aiidalab-empa-siesta](https://github.com/nanotech-empa/aiidalab-empa-siesta) and its

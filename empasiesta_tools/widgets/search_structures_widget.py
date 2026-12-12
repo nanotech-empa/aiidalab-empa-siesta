@@ -1,7 +1,9 @@
 import ipywidgets as ipw
-from aiida.orm import StructureData, WorkChainNode, QueryBuilder
+from aiida.common import LinkType
+from aiida.orm import CalcJobNode, WorkChainNode, QueryBuilder
 from datetime import datetime, timedelta
-import base64
+from html import escape
+from IPython.display import display
 from empasiesta_tools import utils
 
 
@@ -54,30 +56,75 @@ class SearchStructuresWidget(ipw.VBox):
     # ------------------------------------------------------------------
     # Query method
     # ------------------------------------------------------------------
-    def _find_finished_siesta_workchains(self, start, end):
+    def _find_siesta_workchains(self, start, end):
         filters = {
-            "label": "SIESTA_calc",
-            "attributes.process_state": "finished",
-            "attributes.exit_status": 0,
+            "or": [{"label": "SIESTA_calc"}, {"process_type": {"in": ["aiida.workflows:siesta.baseneb", "aiida.workflows:siesta.neb_recovery"]}}],
             "ctime": {
                 "and": [
                     {"<=": end},
-                    {">": start}
+                    {">=": start}
                 ]
             }
         }
 
         qb = QueryBuilder()
         qb.append(WorkChainNode, filters=filters, project=["*"])
+        qb.order_by({WorkChainNode: {"ctime": "desc"}})
         workchains = [wc[0] for wc in qb.all()]
 
         # Filter out obsolete nodes
         clean_wcs = [
             wc for wc in workchains
-            if not ("obsolete" in wc.extras and wc.extras["obsolete"])
+            if not wc.base.extras.get("obsolete", False)
         ]
 
         return clean_wcs
+
+    @staticmethod
+    def _status_lines(wc):
+        state = "paused" if wc.paused else wc.process_state.value
+        if wc.is_finished:
+            state = "finished OK" if wc.is_finished_ok else f"failed (exit {wc.exit_status})"
+        links = wc.base.links.get_outgoing(link_type=LinkType.CALL_CALC).all()
+        attempts = sorted((link.node for link in links if isinstance(link.node, CalcJobNode)), key=lambda node: (node.ctime, node.pk))
+        lines = [f"{state} · {len(attempts)} calculation attempts"]
+        restarts = [link.node for link in links if "_walltime_" in link.link_label]
+        if restarts:
+            last_restart = max(restarts, key=lambda node: node.pk)
+            geometry_source = last_restart.inputs.structure.creator
+            donor = last_restart.inputs.parent_calc_folder.creator if "parent_calc_folder" in last_restart.inputs else None
+            if geometry_source:
+                dm = f"DM from CalcJob {donor.pk}" if donor else "fresh SCF"
+                lines.append(f"Last walltime restart: XV from CalcJob {geometry_source.pk}, {dm}")
+        if not wc.is_finished_ok and attempts:
+            last = attempts[-1]
+            cause = last.exit_message or last.process_state.value
+            if last.paused:
+                cause = last.process_status or "paused"
+            lines.append(f"Last CalcJob {last.pk}: {escape(cause)}")
+            if last.is_failed and "retrieved" in last.outputs:
+                files = last.outputs.retrieved.base.repository
+                if "MESSAGES" in files.list_object_names():
+                    with files.open("MESSAGES", mode="rb") as handle:
+                        handle.seek(0, 2)
+                        handle.seek(max(0, handle.tell() - 8192))
+                        messages = handle.read().decode(errors="replace").splitlines()
+                    fatal = next((line for line in reversed(messages) if line.lstrip().startswith("FATAL:")), None)
+                    if fatal:
+                        lines.append(escape(fatal))
+            if last.paused:
+                lines.append(f"Inspect the paused calculation: <code>verdi process report {last.pk}</code>")
+            checkpoint = next((job.outputs.checkpoint_structure for job in reversed(attempts)
+                               if "checkpoint_structure" in job.outputs), None)
+            if checkpoint:
+                lines.append(f'Last XV geometry: <a href="./export_structure.ipynb?uuid={checkpoint.uuid}">'
+                             f'StructureData {checkpoint.pk}</a>')
+        if wc.paused:
+            lines.append(escape(wc.process_status or "Paused for inspection"))
+            lines.append(f"Inspect the cause and restart instructions: <code>verdi process report {wc.pk}</code>")
+        elif wc.is_failed or wc.is_excepted or wc.is_killed:
+            lines.append(f"<code>verdi process report {wc.pk}</code>")
+        return lines
 
 
     # ------------------------------------------------------------------
@@ -99,13 +146,20 @@ class SearchStructuresWidget(ipw.VBox):
             ctime_str = wc.ctime.strftime("%Y-%m-%d")
 
             # ---------------------- Column 2 ----------------------
-            description = f"PK: {wc.pk} {wc.description}"
+            description = f"PK: {wc.pk} {escape(wc.description)}"
             wc_label = wc.label
             wc_pk = wc.pk
 
+            if wc.process_type in ("aiida.workflows:siesta.baseneb", "aiida.workflows:siesta.neb_recovery"):
+                link = f'<a target="_blank" href="./view_neb.ipynb?uuid={wc.uuid}">SIESTA NEB {wc.pk}</a>'
+                status = "<br>".join(self._status_lines(wc))
+                html += (f"<tr><td>{ctime_str}</td><td>{link}<br>{escape(wc.description)}<br>{status}</td>"
+                         f"<td>{wc.inputs.starting_path.numsteps} images</td></tr>")
+                continue
+
             # clickable description
             viewer = VIEWERS.get(wc_label, None)
-            if viewer:
+            if viewer and wc.is_finished_ok:
                 desc_html = (
                     f'<a target="_blank" href="./{viewer}?pk={wc_pk}">'
                     f'{description}</a>'
@@ -113,7 +167,12 @@ class SearchStructuresWidget(ipw.VBox):
             else:
                 desc_html = description
 
-            info_lines = [desc_html]
+            info_lines = [desc_html, *self._status_lines(wc)]
+
+            if wc.is_finished_ok and wc_label in VIEWERS:
+                for action, title in (("pdos", "Continue with PDOS"), ("bands", "Fat bands"), ("stm", "STM")):
+                    info_lines.append(f'<a target="_blank" href="./view_calc.ipynb?uuid={wc.uuid}&amp;analysis={action}">'
+                                      f'{title}</a>')
 
             # FreeE
             try:
@@ -140,24 +199,16 @@ class SearchStructuresWidget(ipw.VBox):
             struct_uuid = structure.uuid
 
             # retrieve or generate thumbnail
-            if "thumbnail" not in structure.extras:
-                # ase_to_thumbnail already returns a base64 string
+            thumb_b64 = structure.base.extras.get("thumbnail", None)
+            if not isinstance(thumb_b64, str):
                 thumb_b64 = utils.ase_to_thumbnail(structure.get_ase())
                 structure.base.extras.set("thumbnail", thumb_b64)
-            else:
-                thumb = structure.extras["thumbnail"]
-                # thumb already base64 string OR weird edge case
-                if not isinstance(thumb, str):
-                    thumb_b64 = utils.ase_to_thumbnail(structure.get_ase())
-                    structure.base.extras.set("thumbnail", thumb_b64)
-                else:
-                    thumb_b64 = thumb
 
 
             # clickable thumbnail
             image_html = (
                 f'<a target="_blank" href="./export_structure.ipynb?uuid={struct_uuid}">'
-                f'<img src="data:image/png;base64,{thumb_b64}" '
+                f'<img src="data:image/png;base64,{escape(thumb_b64, quote=True)}" '
                 f'style="max-height: 80px; cursor: pointer;" '
                 f'title="Input structure PK: {structure.pk}"></a>'
             )
@@ -185,7 +236,7 @@ class SearchStructuresWidget(ipw.VBox):
 
         with self.output_area:
             print(f"Querying from {start} to {end} …")
-            wcs = self._find_finished_siesta_workchains(start, end)
+            wcs = self._find_siesta_workchains(start, end)
             print(f"Found {len(wcs)} workchains:")
 
             table = self._build_workchain_table(wcs)

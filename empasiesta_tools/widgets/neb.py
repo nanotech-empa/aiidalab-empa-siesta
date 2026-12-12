@@ -1,0 +1,279 @@
+"""Replica editor and result viewer for the SIESTA native NEB workflow."""
+
+from html import escape
+from pathlib import Path
+
+from aiida import orm
+from aiida.engine import submit
+import ipywidgets as ipw
+import numpy as np
+import plotly.graph_objects as go
+
+from ..neb import neb_builder
+
+
+def submission_panel(manager, prepare, constraints):
+    try:
+        from surfaces_tools.widgets.inputs import NebWidget
+    except ImportError:
+        return ipw.HTML(
+            "Install the Empa Surfaces app with its NEB replica editor to prepare this path."
+        )
+    if not hasattr(NebWidget, "validate_replicas"):
+        return ipw.HTML(
+            "Update the Empa Surfaces app to a version with the NEB replica editor."
+        )
+    editor = NebWidget()
+    editor.structure_manager = manager
+    style = {"description_width": "initial"}
+    images = ipw.BoundedIntText(
+        value=3,
+        min=0,
+        max=1000,
+        description="Interpolated images per interval",
+        style=style,
+    )
+    spring = ipw.FloatText(value=1.0, description="Spring (eV/Å²)", style=style)
+    tolerance = ipw.FloatText(
+        value=0.04, description="Force tolerance (eV/Å)", style=style
+    )
+    retries = ipw.IntText(
+        description="Automatic walltime restarts", value=5, style=style
+    )
+    threshold = ipw.Text(
+        description="Barrier tolerance (eV)",
+        placeholder="Optional · both directions",
+        style=style,
+    )
+    flos = ipw.Text(
+        description="FLOS directory on computer",
+        style=style,
+        placeholder="Leave empty to use the computer’s Lua module path",
+    )
+    submit_button = ipw.Button(description="Submit SIESTA NEB", button_style="success")
+    status = ipw.HTML()
+
+    def run(_):
+        submit_button.disabled = True
+        try:
+            anchors = editor.validate_replicas()
+            base = prepare()
+            if base is None:
+                raise ValueError(
+                    "Check the structure, code and electronic settings above."
+                )
+            root = flos.value.strip()
+            if not root and base.code.computer.transport_type == "core.local":
+                local = Path.home() / "opt/flos-0.2.2"
+                if local.is_dir():
+                    root = str(local)
+            builder = neb_builder(
+                base,
+                anchors,
+                images.value,
+                spring.value,
+                tolerance.value,
+                root,
+                constraints.fdf_parameters(),
+                constraints.fixed_indices,
+                retries.value,
+                float(threshold.value) if threshold.value.strip() else None,
+            )
+            node = submit(builder)
+            status.value = f'<a target="_blank" href="./view_neb.ipynb?uuid={node.uuid}">SIESTA NEB {node.pk}</a>'
+        except Exception as exc:
+            status.value = escape(str(exc))
+        finally:
+            submit_button.disabled = False
+
+    submit_button.on_click(run)
+    return ipw.VBox(
+        [
+            ipw.HTML(
+                "Choose endpoints with matching site order and cell. Use consistent periodic images "
+                "for Cartesian interpolation. Load the initial replica in the main viewer for submission."
+            ),
+            editor.initial_row,
+            editor.rows_box,
+            editor.last_row,
+            images,
+            spring,
+            tolerance,
+            retries,
+            threshold,
+            ipw.HTML(
+                "At walltime, an optional barrier tolerance accepts three stable post-warmup profiles. "
+                "Leave it empty to require native force convergence."
+            ),
+            flos,
+            submit_button,
+            status,
+        ]
+    )
+
+
+def result_widget(identifier):
+    from aiidalab_widgets_base.viewers import StructureDataViewer
+    from aiida.orm.nodes.data.structure import Kind
+
+    work = orm.load_node(identifier)
+    if work.process_type not in (
+        "aiida.workflows:siesta.baseneb",
+        "aiida.workflows:siesta.neb_recovery",
+    ):
+        raise ValueError("Select a native SIESTA NEB WorkChain.")
+    segments = sorted(
+        (
+            n
+            for n in work.called
+            if isinstance(n, orm.CalcFunctionNode)
+            and n.process_label == "assess_segment"
+            and "status" in n.outputs
+        ),
+        key=lambda n: n.pk,
+    )
+    detail = ""
+    if segments:
+        info = segments[-1].outputs.status.get_dict()
+        if not info["usable"]:
+            detail = escape(info["reason"])
+    valid = [segment for segment in segments if "path" in segment.outputs]
+    if "neb_output_package" in work.outputs:
+        path = work.outputs.neb_output_package
+    elif valid:
+        path = valid[-1].outputs.path
+    else:
+        state = "paused" if work.paused else work.process_state.value
+        return ipw.HTML(
+            f"NEB {work.pk} · {escape(state)} · "
+            f"{detail or escape(work.process_status or work.exit_message or 'Reload to check progress.')}"
+        )
+    path_uuid = path.uuid
+    jobs = [node for node in work.called if isinstance(node, orm.CalcJobNode)]
+    converged = False
+    if valid:
+        decision = valid[-1].outputs.status.get_dict()
+        converged = decision["native_converged"]
+    elif jobs:
+        job = max(jobs, key=lambda n: n.pk)
+        repo = job.outputs.retrieved.base.repository
+        name = job.get_option("output_filename")
+        if name in repo.list_object_names():
+            with repo.open(name, mode="rb") as stream:
+                converged = any(b"LUA/NEB complete" in line for line in stream)
+    energies = path.get_array("energies")
+    distance = path.get_array("reaction_coordinates")
+    forces = path.get_array("max_force")
+    forward, reverse = energies.max() - energies[[0, -1]]
+    state = (
+        "Converged"
+        if converged
+        else "Last recorded iteration · convergence unconfirmed"
+    )
+    monitor = []
+    diagnosis = ""
+    if valid:
+        if work.is_finished_ok and decision["barrier_stable"] and not converged:
+            state = "Accepted at walltime by barrier stability · native force convergence unconfirmed"
+        elif not work.is_terminated:
+            state = (
+                "Paused" if work.paused else "Running"
+            ) + " · last verified checkpoint"
+        elif not work.is_finished_ok:
+            state = "Incomplete · last verified checkpoint"
+        diagnosis = f"<br>{len(jobs)} calculation attempts"
+        if decision["ranges_ev"]:
+            d1, d2 = decision["ranges_ev"]
+            diagnosis += f"<br>Last three eligible profiles · forward / reverse range: {d1:.5g} / {d2:.5g} eV"
+        else:
+            diagnosis += f"<br>{len(decision['window_ev'])} of 3 eligible profiles"
+        if decision["threshold_ev"] is not None:
+            diagnosis += f" · tolerance {decision['threshold_ev']:.5g} eV"
+        if int(np.argmax(energies)) in (0, len(energies) - 1):
+            diagnosis += "<br>The highest sampled energy is at an endpoint."
+        if work.paused:
+            diagnosis += f"<br>{escape(work.process_status or '')}"
+        if detail:
+            diagnosis += f"<br>{detail}"
+        history = go.FigureWidget()
+        for i, label in enumerate(("Forward", "Reverse")):
+            for j, segment in enumerate(valid):
+                data = segment.outputs.status.get_dict()
+                history.add_scatter(
+                    x=list(range(data["first_step"], data["step"] + 1)),
+                    y=[row[i] for row in data["barriers_ev"]],
+                    mode="lines+markers",
+                    legendgroup=label,
+                    name=label,
+                    showlegend=j == 0,
+                    line={"color": ("#24598e", "#c65f25")[i]},
+                    hovertemplate=f"Attempt {j + 1} · iteration %{{x}} · %{{y:.5f}} eV<extra>{label}</extra>",
+                )
+        history.update_layout(
+            xaxis_title="FLOS iteration", yaxis_title="Sampled barrier (eV)", height=300
+        )
+        monitor.append(history)
+    status = ipw.HTML(
+        f"<b>{state}</b> · {path.numsteps} images · {path.base.attributes.get('neb_iterations')} iterations"
+        f"<br>Sampled barrier from initial / final image: {forward:.4f} / {reverse:.4f} eV"
+        f"<br>Maximum internal-image force: {max(forces[1:-1]):.4f} eV/Å{diagnosis}"
+    )
+    graph = go.FigureWidget(
+        go.Scatter(x=distance, y=energies - energies[0], mode="lines+markers")
+    )
+    graph.update_layout(
+        xaxis_title="Reaction coordinate (Å)",
+        yaxis_title="E − E(initial) (eV)",
+        height=340,
+    )
+    image = ipw.IntSlider(
+        description="Image", min=0, max=path.numsteps - 1, continuous_update=False
+    )
+    viewer = StructureDataViewer()
+
+    def show(_=None):
+        traj = orm.load_node(path_uuid)
+        kinds = [Kind(raw=k) for k in traj.base.attributes.get("kinds")]
+        atoms = traj.get_step_structure(image.value, custom_kinds=kinds).get_ase()
+        viewer.structure = atoms
+        graph.data[0].marker.size = [
+            13 if idx == image.value else 7 for idx in range(traj.numsteps)
+        ]
+
+    image.observe(show, names="value")
+    show()
+    overview = ipw.Output()
+    thumbnails = ipw.Button(
+        description="Show replica overview", layout={"width": "auto"}
+    )
+
+    def show_overview(_):
+        from IPython.display import display
+
+        with overview:
+            overview.clear_output(wait=True)
+            try:
+                from surfaces_tools.utils import ase_to_thumbnail
+            except ImportError:
+                print("Install Empa Surfaces for the replica thumbnail overview.")
+                return
+            traj = orm.load_node(path_uuid)
+            kinds = [Kind(raw=k) for k in traj.base.attributes.get("kinds")]
+            cards = []
+            for i in range(traj.numsteps):
+                atoms = traj.get_step_structure(i, custom_kinds=kinds).get_ase()
+                thumbnail = ase_to_thumbnail(atoms)
+                cards.append(
+                    f'<figure><img width="140" src="data:image/png;base64,{thumbnail}">'
+                    f"<figcaption>Image {i} · {energies[i] - energies[0]:.4f} eV</figcaption></figure>"
+                )
+            display(
+                ipw.HTML(
+                    '<div style="display:flex;flex-wrap:wrap">'
+                    + "".join(cards)
+                    + "</div>"
+                )
+            )
+
+    thumbnails.on_click(show_overview)
+    return ipw.VBox([status, graph, image, viewer, *monitor, thumbnails, overview])
