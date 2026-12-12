@@ -192,3 +192,22 @@ def test_interpolated_rotating_molecule_rejects_coincident_sites(aiida_profile_c
     final.reset_sites_positions([[4, 3, 3], [2, 3, 3]])
     with pytest.raises(ValueError, match="Image 1 has coincident sites"):
         starting_path(orm.Int(1), image_0=initial, image_1=final)
+
+
+def test_neb_viewer_opens_and_changes_replica(aiida_profile_clean):
+    from empasiesta_tools.widgets.neb import result_widget
+
+    structure = orm.StructureData(cell=np.eye(3) * 8)
+    structure.append_atom(symbols="H", position=(1, 1, 1))
+    path = orm.TrajectoryData(structurelist=[structure] * 3)
+    path.base.attributes.set("kinds", [kind.get_raw() for kind in structure.kinds])
+    path.base.attributes.set("neb_iterations", 1)
+    for name in ("reaction_coordinates", "energies", "max_force"):
+        path.set_array(name, np.arange(3, dtype=float))
+    path.store()
+    run = orm.WorkChainNode(process_type="aiida.workflows:siesta.baseneb").store()
+    path.base.links.add_incoming(run, LinkType.RETURN, "neb_output_package")
+    widget = result_widget(run.uuid)
+    assert "convergence unconfirmed" in widget.children[0].value
+    widget.children[2].value = 2
+    assert widget.children[3].structure.get_chemical_symbols() == ["H"]

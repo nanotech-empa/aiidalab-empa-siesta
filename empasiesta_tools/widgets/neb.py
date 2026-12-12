@@ -98,7 +98,7 @@ def submission_panel(manager, prepare, constraints):
 
 
 def result_widget(identifier):
-    import aiidalab_widgets_base as awb
+    from aiidalab_widgets_base.viewers import StructureDataViewer
     from aiida.orm.nodes.data.structure import Kind
 
     work = orm.load_node(identifier)
@@ -144,7 +144,7 @@ def result_widget(identifier):
     image = ipw.IntSlider(
         description="Image", min=0, max=path.numsteps - 1, continuous_update=False
     )
-    viewer = awb.StructureDataViewer()
+    viewer = StructureDataViewer()
 
     def show(_=None):
         traj = orm.load_node(path_uuid)
