@@ -45,18 +45,24 @@ class PdosScfWorkChain(SiestaRecoveryWorkChain):
 
 
 class HsxPdosCalculation(CalcJob):
+    source_port = "pdos_source"
+    request_port = "pdos_request"
+    validator = staticmethod(validate_request)
+    parser_name = "siesta_app.hsx_pdos"
+    result_filename = "aiida.PDOS"
+
     @classmethod
     def define(cls, spec):
         super().define(spec)
-        spec.input("pdos_source", valid_type=orm.FolderData)
+        spec.input(cls.source_port, valid_type=orm.FolderData)
         spec.input("remote_hsx", valid_type=orm.RemoteData, required=False)
         spec.input("structure", valid_type=orm.StructureData)
-        spec.input("pdos_request", valid_type=orm.Dict, validator=validate_request)
-        spec.inputs["metadata"]["options"]["parser_name"].default = "siesta_app.hsx_pdos"
+        spec.input(cls.request_port, valid_type=orm.Dict, validator=cls.validator)
+        spec.inputs["metadata"]["options"]["parser_name"].default = cls.parser_name
         spec.exit_code(300, "ERROR_PROJECTION", message="HSX projection failed: {reason}", invalidates_cache=True)
 
     def prepare_for_submission(self, folder):
-        original = self.inputs.pdos_source.creator
+        original = self.inputs[self.source_port].creator
         filename = original.get_option("prefix") + ".HSX"
         if PurePosixPath(filename).name != filename:
             raise ValueError("Invalid SIESTA prefix.")
@@ -66,7 +72,7 @@ class HsxPdosCalculation(CalcJob):
         geometry = dict(cell=structure.cell, positions=[s.position for s in sites], pbc=structure.pbc,
                         kinds=kinds, atomic_numbers=[atomic_numbers[structure.get_kind(k).symbol] for k in kinds])
         with folder.open("input.json", "w") as handle:
-            json.dump(dict(geometry=geometry, request=self.inputs.pdos_request.get_dict()), handle)
+            json.dump(dict(geometry=geometry, request=self.inputs[self.request_port].get_dict()), handle)
         code = CodeInfo()
         code.code_uuid = self.inputs.code.uuid
         code.stderr_name = "projection.err"
@@ -78,8 +84,8 @@ class HsxPdosCalculation(CalcJob):
                 raise ValueError("The HSX must belong to the selected calculation and computer.")
             calc.remote_symlink_list = [(remote.computer.uuid, str(PurePosixPath(remote.get_remote_path()) / filename), "source.HSX")]
         else:
-            calc.local_copy_list = [(self.inputs.pdos_source.uuid, filename, "source.HSX")]
-        calc.retrieve_list = ["aiida.PDOS", "projection.err"]
+            calc.local_copy_list = [(self.inputs[self.source_port].uuid, filename, "source.HSX")]
+        calc.retrieve_list = [self.result_filename, "projection.err"]
         return calc
 
 
@@ -89,8 +95,8 @@ class HsxPdosParser(Parser):
             from aiida.engine import ExitCode
             return ExitCode(self.node.exit_status, self.node.exit_message)
         files = self.retrieved.base.repository
-        if "aiida.PDOS" not in files.list_object_names():
-            reason = "The executable produced no PDOS. Check the scheduler report."
+        if self.node.process_class.result_filename not in files.list_object_names():
+            reason = "The executable produced no projection. Check the scheduler report."
             if "projection.err" in files.list_object_names():
                 lines = files.get_object_content("projection.err").strip().splitlines()
                 if lines:

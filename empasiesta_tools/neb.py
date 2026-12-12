@@ -1,0 +1,158 @@
+"""Build the native SIESTA/FLOS NEB from ordered AiiDA structures."""
+
+from pathlib import Path
+
+from aiida import orm
+from aiida.engine import calcfunction
+from aiida.plugins import WorkflowFactory
+import aiida_siesta
+import numpy as np
+
+from .pdos import fdf_key
+
+
+def validate_pair(first, other):
+    from surfaces_tools.widgets.inputs import (
+        compare_replica_cells,
+        validate_replica_pair,
+    )
+
+    a, b = first.get_ase(), other.get_ase()
+    ok, reason = validate_replica_pair(a, b)
+    if not ok:
+        raise ValueError(reason)
+    difference = compare_replica_cells(a, b)
+    if difference:
+        raise ValueError(
+            f"SIESTA requires a fixed cell and boundary conditions ({difference})."
+        )
+    if [s.kind_name for s in first.sites] != [s.kind_name for s in other.sites] or {
+        k.name: k.get_raw() for k in first.kinds
+    } != {k.name: k.get_raw() for k in other.kinds}:
+        raise ValueError("Replica kinds and site order must match.")
+
+
+@calcfunction
+def starting_path(intermediates, **anchors):
+    """Use the Cartesian interpolation shared with the CP2K replica editor."""
+    from surfaces_tools.widgets.inputs import interpolate_replicas
+
+    nodes = [anchors[f"image_{index}"] for index in range(len(anchors))]
+    count = intermediates.value
+    if len(nodes) < 2 or count < 0 or (len(nodes) == 2 and count == 0):
+        raise ValueError("A NEB needs two endpoints and at least one internal image.")
+    frames = [nodes[0]]
+    for left, right in zip(nodes, nodes[1:]):
+        validate_pair(left, right)
+        a, b = left.get_ase(), right.get_ase()
+        if np.allclose(a.positions, b.positions, atol=1e-10, rtol=0):
+            raise ValueError("Consecutive replica geometries are identical.")
+        for i in range(1, count + 1):
+            frame = left.clone()
+            frame.reset_sites_positions(
+                interpolate_replicas(a, b, i / (count + 1)).positions.tolist()
+            )
+            frames.append(frame)
+        frames.append(right)
+    path = orm.TrajectoryData(structurelist=frames)
+    path.base.attributes.set("kinds", [kind.get_raw() for kind in frames[0].kinds])
+    return path
+
+
+def neb_builder(
+    base,
+    anchors,
+    intermediates,
+    spring,
+    tolerance,
+    evaluations,
+    flos_dir,
+    fixed_params,
+    fixed_indices,
+):
+    validate_pair(anchors[0], base.structure)
+    if not np.allclose(
+        anchors[0].get_ase().positions,
+        base.structure.get_ase().positions,
+        atol=1e-7,
+        rtol=0,
+    ):
+        raise ValueError(
+            "Load the initial replica in the structure viewer before applying the electronic settings."
+        )
+    for image in anchors[1:]:
+        validate_pair(anchors[0], image)
+        if fixed_indices and not np.allclose(
+            image.get_ase().positions[list(fixed_indices)],
+            anchors[0].get_ase().positions[list(fixed_indices)],
+            atol=1e-7,
+            rtol=0,
+        ):
+            raise ValueError(
+                "Fixed atoms must occupy the same positions in every replica."
+            )
+    if (
+        not np.isfinite([spring, tolerance]).all()
+        or min(spring, tolerance) <= 0
+        or evaluations < 1
+    ):
+        raise ValueError(
+            "The spring, force tolerance and evaluation limit must be positive."
+        )
+    opts = base.options.get_dict()
+    if base.code.with_mpi is not None:
+        opts["withmpi"] = base.code.with_mpi
+    env = dict(opts.get("environment_variables", {}))
+    if flos_dir:
+        root = Path(flos_dir)
+        if not root.is_absolute() or ";" in str(root):
+            raise ValueError(
+                "Enter an absolute FLOS directory on the calculation computer."
+            )
+        if (
+            base.code.computer.transport_type == "core.local"
+            and not (root / "flos/init.lua").is_file()
+        ):
+            raise ValueError(f"FLOS was not found in {root}.")
+        env["LUA_PATH"] = f"{root}/?.lua;{root}/?/init.lua;;"
+    opts["environment_variables"] = env
+    native = WorkflowFactory("siesta.baseneb").get_builder()
+    for key in ("code", "pseudos", "ions", "basis", "kpoints"):
+        if key in base and base[key]:
+            setattr(native, key, base[key])
+    params = {
+        k: v
+        for k, v in base.parameters.get_dict().items()
+        if not fdf_key(k).startswith(
+            (
+                "md",
+                "%blockgeometryconstraints",
+                "%blockprojecteddensityofstates",
+                "%blocklocaldensityofstates",
+                "%blockpdoskgrid",
+                "pdoskgrid",
+                "wfswriteforbands",
+                "dmhistorydepth",
+            )
+        )
+    }
+    params.update(fixed_params)
+    params.update(
+        {
+            "MD-Steps": evaluations,
+            "MD-MaxForceTol": f"{tolerance} eV/Ang",
+            "DM-History-Depth": 0,
+        }
+    )
+    native.parameters = orm.Dict(params)
+    native.options = orm.Dict(opts)
+    native.spring_constant = orm.Float(spring)
+    native.neb_script = orm.SinglefileData(
+        Path(aiida_siesta.__file__).parent / "examples/fixtures/lua_scripts/neb.lua"
+    )
+    native.starting_path = starting_path(
+        orm.Int(intermediates), **{f"image_{i}": n for i, n in enumerate(anchors)}
+    )
+    native.metadata.label = "SIESTA NEB"
+    native.metadata.description = base.metadata.description
+    return native

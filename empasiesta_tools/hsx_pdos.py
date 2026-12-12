@@ -10,7 +10,7 @@ import sisl
 from sisl.io.sile import MissingFermiLevelWarning
 
 
-def project(hsx, request, geometry):
+def read_hamiltonian(hsx, geometry):
     hsx = Path(hsx)
     original = hsx.stat()
     reader = sisl.get_sile(hsx)
@@ -33,6 +33,22 @@ def project(hsx, request, geometry):
     if not np.allclose(fractional @ g.cell, 0, atol=5e-5):
         raise ValueError("HSX atomic positions differ from the final structure.")
 
+    return h, ef, original
+
+
+def source_digest(hsx, original):
+    with hsx.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    current = hsx.stat()
+    if (original.st_ino, original.st_size, original.st_mtime_ns) != (current.st_ino, current.st_size, current.st_mtime_ns):
+        raise ValueError("The HSX changed during projection.")
+    return digest
+
+
+def project(hsx, request, geometry):
+    hsx = Path(hsx)
+    h, ef, original = read_hamiltonian(hsx, geometry)
+    g = h.geometry
     energy = np.linspace(request["emin"], request["emax"], request["points"])
     width = request["width"]
 
@@ -54,11 +70,7 @@ def project(hsx, request, geometry):
     if not np.isfinite(pdos).all():
         raise ValueError("Non-finite orbital projections.")
 
-    with hsx.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    current = hsx.stat()
-    if (original.st_ino, original.st_size, original.st_mtime_ns) != (current.st_ino, current.st_size, current.st_mtime_ns):
-        raise ValueError("The HSX changed during projection.")
+    digest = source_digest(hsx, original)
     root = ET.Element("pdos", generator=f"sisl {sisl.__version__}", hsx_sha256=digest)
     ET.SubElement(root, "nspin").text = str(nspin)
     ET.SubElement(root, "norbitals").text = str(h.no)
@@ -75,8 +87,48 @@ def project(hsx, request, geometry):
     return ET.ElementTree(root)
 
 
+def projected_bands(hsx, request, geometry):
+    """Energies relative to Ef and signed orbital Mulliken weights, for each spin and k."""
+    hsx = Path(hsx)
+    h, ef, original = read_hamiltonian(hsx, geometry)
+    vertices = np.asarray(request["vertices"], dtype=float)
+    steps = request["intervals"]
+    k = np.vstack([vertices[:1], *[np.linspace(a, b, steps + 1)[1:]
+                                    for a, b in zip(vertices[:-1], vertices[1:])]])
+    bands = slice(request["first"] - 1, request["last"] or h.no)
+    if bands.start >= h.no or bands.stop > h.no:
+        raise ValueError(f"This Hamiltonian has {h.no} bands per spin.")
+    nspin = 2 if h.spin.is_polarized else 1
+    energies = np.empty((nspin, len(k), bands.stop - bands.start))
+    weights = np.empty((*energies.shape, h.no), dtype=np.float32)
+    for spin in range(nspin):
+        for i, point in enumerate(k):
+            state = h.eigenstate(k=point, spin=spin)
+            energies[spin, i] = state.eig[bands]
+            population = state.sub(np.arange(bands.start, bands.stop)).norm2(projection="orbital").real
+            if not np.allclose(population.sum(axis=1), 1.0, atol=1e-6, rtol=0):
+                raise ValueError("Orbital weights do not sum to one.")
+            weights[spin, i] = population
+    if not np.isfinite(energies).all() or not np.isfinite(weights).all():
+        raise ValueError("Non-finite band energies or orbital weights.")
+    sites, shells, kinds = [], [], []
+    for site, atom in enumerate(h.geometry.atoms):
+        for orbital in atom.orbitals:
+            sites.append(site + 1)
+            shells.append("spdfgh"[orbital.l] if 0 <= orbital.l < 6 else f"l={orbital.l}")
+            kinds.append(atom.tag)
+    distance = np.r_[0, np.cumsum(np.linalg.norm(np.diff(k, axis=0) @ h.geometry.rcell, axis=1))]
+    return dict(energies=energies, weights=weights, site=sites, shell=shells, kind=kinds, kpoints=k,
+                distance=distance, vertices=np.arange(len(vertices)) * steps, fermi_eV=ef,
+                hsx_sha256=source_digest(hsx, original))
+
+
 if __name__ == "__main__":
     config = json.loads(Path("input.json").read_text())
-    tree = project(Path("source.HSX"), config["request"], config["geometry"])
-    tree.write("pdos.tmp", encoding="utf-8")
-    Path("pdos.tmp").replace("aiida.PDOS")
+    if "vertices" in config["request"]:
+        result = projected_bands(Path("source.HSX"), config["request"], config["geometry"])
+        np.savez_compressed("fatbands.npz", **result)
+    else:
+        tree = project(Path("source.HSX"), config["request"], config["geometry"])
+        tree.write("pdos.tmp", encoding="utf-8")
+        Path("pdos.tmp").replace("aiida.PDOS")

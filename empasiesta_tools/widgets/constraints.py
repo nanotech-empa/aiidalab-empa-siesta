@@ -85,6 +85,10 @@ class ConstraintsWidget(ipw.VBox):
         else:
             self.status.value = "No atoms fixed."
 
+    @property
+    def fixed_indices(self):
+        return tuple(sorted(self._fixed))
+
     def fdf_parameters(self):
         """Return the fixed-atom block for the current relaxation."""
         if self.needs_selection:

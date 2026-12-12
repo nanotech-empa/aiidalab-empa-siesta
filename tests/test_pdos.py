@@ -51,6 +51,7 @@ def source(aiida_profile_clean, aiida_localhost, tmp_path):
             structure.append_atom(position=position, symbols="H")
         job.base.links.add_incoming(structure.store(), LinkType.INPUT_CALC, "structure")
         parameters = orm.Dict(params or {
+            "ForceAuxCell": True,
             "%block ProjectedDensityOfStates": "\nEF -8.0 6.0 0.20 71 eV\n%endblock ProjectedDensityOfStates",
             "%block PDOS_kgrid_Monkhorst_Pack": "\n4 0 0 0.5\n0 1 0 0.0\n0 0 1 0.0\n%endblock PDOS_kgrid_Monkhorst_Pack"
         }).store()
@@ -129,3 +130,52 @@ def test_prior_projection_and_active_process(source):
     assert action == "open" and file.process_pk == run.pk
     assert not pdos.covers(REQUEST, {**REQUEST, "width": .25})
     assert not pdos.covers(REQUEST, {**REQUEST, "offset": [0., 0., 0.]})
+
+
+def test_orbital_weights_and_energies_match_native_fat(tmp_path):
+    from empasiesta_tools.hsx_pdos import projected_bands
+
+    hsx = tmp_path / "chain.HSX"
+    hsx.write_bytes(gzip.decompress((FIXTURES / "h-spin.HSX.gz").read_bytes()))
+    request = dict(vertices=[[0, 0, 0], [.5, 0, 0]], intervals=4, first=1, last=0)
+    result = projected_bands(hsx, request, GEOMETRY)
+    for site in (1, 2):
+        lines = (FIXTURES / f"ref.site{site}.EIGFAT").read_text().splitlines()[2:]
+        reference = np.array([np.fromstring(line, sep=" ") for i,line in enumerate(lines) if i % 3])
+        reference = reference.reshape(5, 2, 4, 2).transpose(1, 0, 2, 3)
+        np.testing.assert_allclose(result["energies"] + result["fermi_eV"], reference[..., 0], atol=5e-5, rtol=0)
+        weights = result["weights"][..., np.asarray(result["site"]) == site].sum(axis=-1)
+        np.testing.assert_allclose(weights, reference[..., 1], atol=5e-6, rtol=0)
+
+
+def test_native_stm_archive_and_folded_hsx(source):
+    from empasiesta_tools import continuation as analysis
+    wc, job, _ = source(["custom.LDOS", "custom.HSX"], {
+        "%block LocalDensityOfStates": "\n-5 -2 eV\n%endblock LocalDensityOfStates"})
+    request = dict(kind="stm", low=-3., high=0.)
+    found = analysis.plan(wc.uuid, request)
+    assert found.route == "open" and found.pk == job.pk
+    assert analysis.launch(wc.uuid, request, None) == found
+    assert analysis.plan(wc.uuid, {**request, "high": 1.}).route == "scf"
+    bands = dict(kind="bands", vertices=[[0, 0, 0], [.5, 0, 0]], intervals=3, first=1, last=0)
+    assert analysis.plan(wc.uuid, bands).route == "scf"
+    assert pdos.plan(pdos.inventory(wc.uuid), REQUEST)[0] == "scf"
+
+
+def test_native_neb_path_and_provenance(aiida_profile_clean):
+    pytest.importorskip("surfaces_tools.widgets.inputs")
+    from empasiesta_tools.neb import starting_path, validate_pair
+
+    initial = orm.StructureData(cell=np.eye(3) * 8, pbc=(True,True,False))
+    initial.append_atom(symbols="Si", name="Si_edge", position=[1,1,1])
+    final = initial.clone()
+    final.reset_sites_positions([[3,1,1]])
+    result = starting_path(orm.Int(2), image_0=initial, image_1=final)
+    np.testing.assert_allclose(result.get_array("positions")[:,0,0], np.linspace(1,3,4))
+    assert result.creator.inputs.image_0.uuid == initial.uuid
+    assert result.base.attributes.get("kinds")[0]["name"] == "Si_edge"
+    assert tuple(result.pbc) == (True,True,False)
+    changed = final.clone()
+    changed.pbc = (True,True,True)
+    with pytest.raises(ValueError, match="PBC differs"):
+        validate_pair(initial, changed)

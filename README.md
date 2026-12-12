@@ -73,6 +73,46 @@ reuse a validated DM. Review the proposed action before submitting. Refresh
 to open the result or see its process identifier. Continuations link to
 the original CalcJob's retrieved folder and record the requested sampling.
 
+### Fat bands and STM from history
+
+**Calculation History → Fat bands** accepts a path in fractional reciprocal
+coordinates and a band range. A matching archived projection opens directly.
+An unfolded HSX can serve multiple paths. A Γ-folded Hamiltonian requires one
+fixed-geometry SCF to archive an unfolded HSX for later use. The plot displays
+signed orbital Mulliken weights, selectable by site and angular momentum, for
+unpolarized or collinear calculations.
+
+**Calculation History → STM** accepts an integrated LDOS window in eV relative
+to the Fermi energy. A matching LDOS opens from the archive or work directory.
+For a new window, review the proposed single-point SCF and its DM availability.
+The map viewer supports scalar and collinear LDOS on a slab parallel to xy.
+
+### Native SIESTA nudged elastic band
+
+In **New calculation → Native SIESTA NEB**, the Empa Surfaces replica editor
+selects and interpolates structures. Keep atom order, kinds, cell and periodic
+boundaries consistent across the path. Cartesian interpolation uses the supplied
+coordinates directly. Use zero interpolated images to submit an explicit path.
+Load the initial endpoint in the main viewer to assign the common electronic
+settings, spin and fixed atoms. The geometry-evaluation limit counts SIESTA
+evaluations across images. The native Lua driver controls the optimization.
+
+The calculation computer needs a Lua-enabled SIESTA and FLOS, including its
+middleclass submodule. The tested localhost installation uses the following
+command, run once in the notebook terminal.
+
+```bash
+git clone --branch v0.2.2 --recurse-submodules https://github.com/siesta-project/flos.git ~/opt/flos-0.2.2
+```
+
+For another computer, set the FLOS directory there or make the module available
+in its batch Lua path. The path builder needs the NEB replica editor from the
+[Empa Surfaces app](https://github.com/nanotech-empa/aiidalab-empa-surfaces).
+Open the calculation in History to inspect the sampled energy profile, both
+directional barriers, forces, individual structures and convergence status.
+The geometry optimization recovery policy applies to the optimization workflow.
+An interrupted native NEB currently requires manual inspection and resubmission.
+
 ## Software attribution and scientific acknowledgements
 
 Please credit [aiidalab-empa-siesta](https://github.com/nanotech-empa/aiidalab-empa-siesta) and its

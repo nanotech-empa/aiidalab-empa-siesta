@@ -135,6 +135,19 @@ def saved_file(folder, names, prefix, process, request, location):
     return None
 
 
+def folded_hamiltonian(job):
+    params = {fdf_key(k): v for k, v in job.inputs.parameters.get_dict().items()}
+    if str(params.get("forceauxcell", "")).lower() in ("true", "t", ".true.", "1"):
+        return False
+    if "MESSAGES" in job.outputs.retrieved.base.repository.list_object_names():
+        messages = job.outputs.retrieved.base.repository.get_object_content("MESSAGES").lower()
+        if "folding of h and s" in messages or "gamma-point calculation with interaction between periodic images" in messages:
+            return True
+    # Older Gamma-only jobs can lack sufficient evidence of an unfolded matrix.
+    mesh, offset = default_mesh(job)
+    return list(mesh) == [1, 1, 1] and not any(offset)
+
+
 def inventory(identifier, *, remote=True):
     job = final_calculation(identifier)
     prefix = job.get_option("prefix")
@@ -147,7 +160,7 @@ def inventory(identifier, *, remote=True):
     spin = fdf_key(str(params.get("spin", "")))
     spinor = spin in ("noncollinear", "spinorbit", "soc") or any(
         str(params.get(k, "")).lower() in (".true.", "true", "t", "1") for k in ("noncollinearspin", "spinorbit"))
-    info = dict(job=job.pk, computer=job.computer.label, mesh=list(mesh), offset=list(offset), spinor=spinor,
+    info = dict(job=job.pk, computer=job.computer.label, mesh=list(mesh), offset=list(offset), spinor=spinor, folded=folded_hamiltonian(job),
                 saved=[saved] if saved else [], active=[], paused=[], failed=[], dm=False, checked=remote,
                 hsx="archive" if prefix + ".HSX" in names else None, remote_error=None)
     # Durable input links survive workdir cleanup, browser sessions and daemon restarts.
@@ -200,7 +213,8 @@ def plan(info, request, *, native=False):
             return "pending", pk
     if info["remote_error"] or not info["checked"]:
         return "unavailable", info["remote_error"] or "Check the work directory first."
-    if info["hsx"] and not native and not info["spinor"]:
+    off_gamma = request["mesh"] != [1, 1, 1] or any(request["offset"])
+    if info["hsx"] and not native and not info["spinor"] and not (off_gamma and info["folded"]):
         return "hsx", info["hsx"]
     return ("scf-dm" if info["dm"] else "scf"), None
 
@@ -219,20 +233,20 @@ def verified_plan(info, request, *, native=False):
     return route, detail
 
 
-def portable_code(local):
+def portable_code(local, plugin="siesta_app.hsx_pdos"):
     interpreter = sys.executable if local else "/usr/bin/env python3"
     script = f"#!{interpreter}\n".encode() + Path(__file__).with_name("hsx_pdos.py").read_bytes()
     name = "project_hsx.py"
-    label = "siesta-pdos-" + sha256(script).hexdigest()[:16]
+    label = plugin.split(".")[-1] + "-" + sha256(script).hexdigest()[:16]
     for code, in orm.QueryBuilder().append(orm.PortableCode, filters={"label": label}).all():
         if code.base.repository.get_object_content(name, mode="rb") == script:
             return code
-    code = orm.PortableCode(label=label, filepath_executable=name, default_calc_job_plugin="siesta_app.hsx_pdos")
+    code = orm.PortableCode(label=label, filepath_executable=name, default_calc_job_plugin=plugin)
     code.base.repository.put_object_from_filelike(BytesIO(script), name)
     return code.store()
 
 
-def scf_builder(job, request, with_dm):
+def single_point_builder(job, workflow, with_dm, additions, retrieve):
     """Keep the original electronic model and run a single point at its final geometry."""
     if "lua" in job.inputs and "script" in job.inputs.lua:
         raise ValueError("A Lua-controlled calculation needs an explicitly prepared single-point input.")
@@ -243,15 +257,10 @@ def scf_builder(job, request, with_dm):
               "pdoskgrid", "%blockpdoskgrid", "wfswriteforbands")
     params = {k: v for k, v in params.items() if not fdf_key(k).startswith(remove)}
     params["md-num-cg-steps"] = 0
-    params["%block ProjectedDensityOfStates"] = (
-        "\nEF {emin:.16e} {emax:.16e} {width:.16e} {points} eV\n%endblock ProjectedDensityOfStates".format(**request))
-    rows = []
-    for i, n in enumerate(request["mesh"]):
-        row = [0, 0, 0]
-        row[i] = n
-        rows.append(" ".join(map(str, row)) + f' {request["offset"][i]:.1f}')
-    params["%block PDOS_kgrid_Monkhorst_Pack"] = "\n" + "\n".join(rows) + "\n%endblock PDOS_kgrid_Monkhorst_Pack"
-    b = PdosScfWorkChain.get_builder()
+    replaced = {fdf_key(key) for key in additions}
+    params = {k: v for k, v in params.items() if fdf_key(k) not in replaced}
+    params.update(additions)
+    b = workflow.get_builder()
     for key in ("code", "pseudos", "ions", "basis", "kpoints"):
         if key in job.inputs:
             setattr(b, key, job.inputs[key])
@@ -260,13 +269,42 @@ def scf_builder(job, request, with_dm):
     b.options = orm.Dict(job.get_options())
     settings = job.inputs.settings.get_dict() if "settings" in job.inputs else {}
     settings = {k: v for k, v in settings.items() if k.upper() != "ADDITIONAL_RETRIEVE_LIST"}
-    b.settings = orm.Dict({**settings, "ADDITIONAL_RETRIEVE_LIST": ["*.PDOS", "*.DOS"]})
+    b.settings = orm.Dict({**settings, "ADDITIONAL_RETRIEVE_LIST": retrieve})
     if with_dm:
         from aiida_siesta.workflows.recovery import density_matrix_available
         if not density_matrix_available(job):
             raise ValueError("The DM has disappeared. Check the files again before starting a fresh SCF.")
         b.parent_calc_folder = job.outputs.remote_folder
     return b
+
+
+def scf_builder(job, request, with_dm):
+    params = {}
+    params["%block ProjectedDensityOfStates"] = (
+        "\nEF {emin:.16e} {emax:.16e} {width:.16e} {points} eV\n%endblock ProjectedDensityOfStates".format(**request))
+    rows = []
+    for i, n in enumerate(request["mesh"]):
+        row = [0, 0, 0]
+        row[i] = n
+        rows.append(" ".join(map(str, row)) + f' {request["offset"][i]:.1f}')
+    params["%block PDOS_kgrid_Monkhorst_Pack"] = "\n" + "\n".join(rows) + "\n%endblock PDOS_kgrid_Monkhorst_Pack"
+    return single_point_builder(job, PdosScfWorkChain, with_dm, params, ["*.PDOS", "*.DOS"])
+
+
+def configure_projection(b, job, plugin):
+    b.metadata.computer = job.computer
+    opts = job.get_options()
+    for key in ("max_wallclock_seconds", "queue_name", "account", "qos"):
+        if opts.get(key):
+            setattr(b.metadata.options, key, opts[key])
+    keys = job.computer.get_scheduler().job_resource_class.get_valid_keys()
+    if {"num_machines", "num_mpiprocs_per_machine"}.issubset(keys):
+        b.metadata.options.resources = {"num_machines": 1, "num_mpiprocs_per_machine": 1}
+    else:
+        b.metadata.options.resources = opts["resources"]
+    b.metadata.options.withmpi = False
+    b.code = portable_code(job.computer.transport_type == "core.local", plugin)
+    b.structure = final_geometry(job)
 
 
 def continuation_builder(identifier, request, route, location=None):
@@ -277,19 +315,7 @@ def continuation_builder(identifier, request, route, location=None):
         raise ValueError(error)
     if route == "hsx":
         b = HsxPdosCalculation.get_builder()
-        b.metadata.computer = job.computer
-        opts = job.get_options()
-        for key in ("max_wallclock_seconds", "queue_name", "account", "qos"):
-            if opts.get(key):
-                setattr(b.metadata.options, key, opts[key])
-        keys = job.computer.get_scheduler().job_resource_class.get_valid_keys()
-        if {"num_machines", "num_mpiprocs_per_machine"}.issubset(keys):
-            b.metadata.options.resources = {"num_machines": 1, "num_mpiprocs_per_machine": 1}
-        else:
-            b.metadata.options.resources = opts["resources"]
-        b.metadata.options.withmpi = False
-        b.code = portable_code(job.computer.transport_type == "core.local")
-        b.structure = final_geometry(job)
+        configure_projection(b, job, "siesta_app.hsx_pdos")
         if location == "workdir":
             b.remote_hsx = job.outputs.remote_folder
     elif route in ("scf", "scf-dm"):

@@ -58,7 +58,7 @@ class SearchStructuresWidget(ipw.VBox):
     # ------------------------------------------------------------------
     def _find_siesta_workchains(self, start, end):
         filters = {
-            "label": "SIESTA_calc",
+            "or": [{"label": "SIESTA_calc"}, {"process_type": "aiida.workflows:siesta.baseneb"}],
             "ctime": {
                 "and": [
                     {"<=": end},
@@ -150,6 +150,13 @@ class SearchStructuresWidget(ipw.VBox):
             wc_label = wc.label
             wc_pk = wc.pk
 
+            if wc.process_type == "aiida.workflows:siesta.baseneb":
+                link = f'<a target="_blank" href="./view_neb.ipynb?uuid={wc.uuid}">SIESTA NEB {wc.pk}</a>'
+                status = "<br>".join(self._status_lines(wc))
+                html += (f"<tr><td>{ctime_str}</td><td>{link}<br>{escape(wc.description)}<br>{status}</td>"
+                         f"<td>{wc.inputs.starting_path.numsteps} images</td></tr>")
+                continue
+
             # clickable description
             viewer = VIEWERS.get(wc_label, None)
             if viewer and wc.is_finished_ok:
@@ -163,8 +170,9 @@ class SearchStructuresWidget(ipw.VBox):
             info_lines = [desc_html, *self._status_lines(wc)]
 
             if wc.is_finished_ok and wc_label in VIEWERS:
-                info_lines.append(f'<a target="_blank" href="./view_calc.ipynb?uuid={wc.uuid}&amp;analysis=pdos">'
-                                  'Continue with PDOS</a>')
+                for action, title in (("pdos", "Continue with PDOS"), ("bands", "Fat bands"), ("stm", "STM")):
+                    info_lines.append(f'<a target="_blank" href="./view_calc.ipynb?uuid={wc.uuid}&amp;analysis={action}">'
+                                      f'{title}</a>')
 
             # FreeE
             try:
