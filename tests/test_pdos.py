@@ -179,3 +179,16 @@ def test_native_neb_path_and_provenance(aiida_profile_clean):
     changed.pbc = (True,True,True)
     with pytest.raises(ValueError, match="PBC differs"):
         validate_pair(initial, changed)
+
+
+def test_interpolated_rotating_molecule_rejects_coincident_sites(aiida_profile_clean):
+    pytest.importorskip("surfaces_tools.widgets.inputs")
+    from empasiesta_tools.neb import starting_path
+
+    initial = orm.StructureData(cell=np.eye(3) * 8)
+    for x in (2, 4):
+        initial.append_atom(symbols="H", position=(x, 3, 3))
+    final = initial.clone()
+    final.reset_sites_positions([[4, 3, 3], [2, 3, 3]])
+    with pytest.raises(ValueError, match="Image 1 has coincident sites"):
+        starting_path(orm.Int(1), image_0=initial, image_1=final)

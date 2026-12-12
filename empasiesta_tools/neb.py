@@ -17,6 +17,8 @@ def validate_pair(first, other):
         validate_replica_pair,
     )
 
+    if not all(isinstance(node, orm.StructureData) for node in (first, other)):
+        raise ValueError("Select StructureData replicas to preserve their atom kinds.")
     a, b = first.get_ase(), other.get_ase()
     ok, reason = validate_replica_pair(a, b)
     if not ok:
@@ -54,6 +56,17 @@ def starting_path(intermediates, **anchors):
             )
             frames.append(frame)
         frames.append(right)
+    # A Cartesian interpolation can collapse distinct sites, e.g. halfway
+    # through a molecular rotation. SIESTA then sees a singular overlap matrix.
+    from ase.neighborlist import neighbor_list
+
+    for index, frame in enumerate(frames):
+        i, j = neighbor_list("ij", frame.get_ase(), cutoff=1e-7, max_nbins=3000)
+        if len(i):
+            raise ValueError(
+                f"Image {index} has coincident sites {i[0] + 1} and {j[0] + 1}. "
+                "Add an intermediate geometry or correct the atom mapping."
+            )
     path = orm.TrajectoryData(structurelist=frames)
     path.base.attributes.set("kinds", [kind.get_raw() for kind in frames[0].kinds])
     return path
