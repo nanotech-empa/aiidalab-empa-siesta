@@ -110,8 +110,25 @@ in its batch Lua path. The path builder needs the NEB replica editor from the
 [Empa Surfaces app](https://github.com/nanotech-empa/aiidalab-empa-surfaces).
 Open the calculation in History to inspect the sampled energy profile, both
 directional barriers, forces, individual structures and convergence status.
-The geometry optimization recovery policy applies to the optimization workflow.
-An interrupted native NEB currently requires manual inspection and resubmission.
+New NEBs checkpoint all images together after each complete FLOS iteration.
+After a confirmed walltime the workflow validates the checkpoint against
+NEB.results, per-image SCF convergence, energies and the native force report.
+It restarts from that path, retaining the climbing-image iteration counter.
+Each segment reinitializes the optimizer and the per-image electronic guesses.
+The default budget is five automatic walltime restarts. At the limit the
+workflow pauses. Playing it grants one more attempt. An unhandled failure
+pauses immediately. A missing or inconsistent checkpoint requires inspection.
+
+For force convergence alone, leave **Barrier tolerance (eV)** empty. Entering
+a positive tolerance also permits acceptance at a walltime if both directional
+barriers satisfy it. For each of the last three consecutive verified profiles
+after the FLOS climbing-image warmup, the forward barrier is the highest image
+energy minus the initial energy, and the reverse barrier uses the final energy.
+The range of each series must fit the tolerance. A repeated checkpoint counts
+once. If fresh SCFs change the replica energies at the repeated geometry,
+the stability window starts again. History shows both ranges and the maximum NEB force and identifies which
+criterion ended the workflow. Earlier native NEBs retain their original
+outputs and can still be opened from History.
 
 ## Software attribution and scientific acknowledgements
 

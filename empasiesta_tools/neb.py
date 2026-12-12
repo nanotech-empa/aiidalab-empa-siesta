@@ -81,6 +81,8 @@ def neb_builder(
     flos_dir,
     fixed_params,
     fixed_indices,
+    max_walltime_restarts=5,
+    barrier_threshold_ev=None,
 ):
     validate_pair(anchors[0], base.structure)
     if not np.allclose(
@@ -122,7 +124,10 @@ def neb_builder(
             raise ValueError(f"FLOS was not found in {root}.")
         env["LUA_PATH"] = f"{root}/?.lua;{root}/?/init.lua;;"
     opts["environment_variables"] = env
-    native = WorkflowFactory("siesta.baseneb").get_builder()
+    native = WorkflowFactory("siesta.neb_recovery").get_builder()
+    native.max_walltime_restarts = orm.Int(max_walltime_restarts)
+    if barrier_threshold_ev is not None:
+        native.barrier_threshold_ev = orm.Float(barrier_threshold_ev)
     for key in ("code", "pseudos", "ions", "basis", "kpoints"):
         if key in base and base[key]:
             setattr(native, key, base[key])

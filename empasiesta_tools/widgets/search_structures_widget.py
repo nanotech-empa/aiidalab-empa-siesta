@@ -1,6 +1,6 @@
 import ipywidgets as ipw
 from aiida.common import LinkType
-from aiida.orm import WorkChainNode, QueryBuilder
+from aiida.orm import CalcJobNode, WorkChainNode, QueryBuilder
 from datetime import datetime, timedelta
 from html import escape
 from IPython.display import display
@@ -58,7 +58,7 @@ class SearchStructuresWidget(ipw.VBox):
     # ------------------------------------------------------------------
     def _find_siesta_workchains(self, start, end):
         filters = {
-            "or": [{"label": "SIESTA_calc"}, {"process_type": "aiida.workflows:siesta.baseneb"}],
+            "or": [{"label": "SIESTA_calc"}, {"process_type": {"in": ["aiida.workflows:siesta.baseneb", "aiida.workflows:siesta.neb_recovery"]}}],
             "ctime": {
                 "and": [
                     {"<=": end},
@@ -86,7 +86,7 @@ class SearchStructuresWidget(ipw.VBox):
         if wc.is_finished:
             state = "finished OK" if wc.is_finished_ok else f"failed (exit {wc.exit_status})"
         links = wc.base.links.get_outgoing(link_type=LinkType.CALL_CALC).all()
-        attempts = sorted((link.node for link in links), key=lambda node: (node.ctime, node.pk))
+        attempts = sorted((link.node for link in links if isinstance(link.node, CalcJobNode)), key=lambda node: (node.ctime, node.pk))
         lines = [f"{state} · {len(attempts)} calculation attempts"]
         restarts = [link.node for link in links if "_walltime_" in link.link_label]
         if restarts:
@@ -150,7 +150,7 @@ class SearchStructuresWidget(ipw.VBox):
             wc_label = wc.label
             wc_pk = wc.pk
 
-            if wc.process_type == "aiida.workflows:siesta.baseneb":
+            if wc.process_type in ("aiida.workflows:siesta.baseneb", "aiida.workflows:siesta.neb_recovery"):
                 link = f'<a target="_blank" href="./view_neb.ipynb?uuid={wc.uuid}">SIESTA NEB {wc.pk}</a>'
                 status = "<br>".join(self._status_lines(wc))
                 html += (f"<tr><td>{ctime_str}</td><td>{link}<br>{escape(wc.description)}<br>{status}</td>"

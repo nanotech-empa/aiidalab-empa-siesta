@@ -20,7 +20,9 @@ def submission_panel(manager, prepare, constraints):
             "Install the Empa Surfaces app with its NEB replica editor to prepare this path."
         )
     if not hasattr(NebWidget, "validate_replicas"):
-        return ipw.HTML("Update the Empa Surfaces app to a version with the NEB replica editor.")
+        return ipw.HTML(
+            "Update the Empa Surfaces app to a version with the NEB replica editor."
+        )
     editor = NebWidget()
     editor.structure_manager = manager
     style = {"description_width": "initial"}
@@ -34,6 +36,14 @@ def submission_panel(manager, prepare, constraints):
     spring = ipw.FloatText(value=1.0, description="Spring (eV/Å²)", style=style)
     tolerance = ipw.FloatText(
         value=0.04, description="Force tolerance (eV/Å)", style=style
+    )
+    retries = ipw.IntText(
+        description="Automatic walltime restarts", value=5, style=style
+    )
+    threshold = ipw.Text(
+        description="Barrier tolerance (eV)",
+        placeholder="Optional · both directions",
+        style=style,
     )
     flos = ipw.Text(
         description="FLOS directory on computer",
@@ -66,6 +76,8 @@ def submission_panel(manager, prepare, constraints):
                 root,
                 constraints.fdf_parameters(),
                 constraints.fixed_indices,
+                retries.value,
+                float(threshold.value) if threshold.value.strip() else None,
             )
             node = submit(builder)
             status.value = f'<a target="_blank" href="./view_neb.ipynb?uuid={node.uuid}">SIESTA NEB {node.pk}</a>'
@@ -87,6 +99,12 @@ def submission_panel(manager, prepare, constraints):
             images,
             spring,
             tolerance,
+            retries,
+            threshold,
+            ipw.HTML(
+                "At walltime, an optional barrier tolerance accepts three stable post-warmup profiles. "
+                "Leave it empty to require native force convergence."
+            ),
             flos,
             submit_button,
             status,
@@ -99,17 +117,44 @@ def result_widget(identifier):
     from aiida.orm.nodes.data.structure import Kind
 
     work = orm.load_node(identifier)
-    if work.process_type != "aiida.workflows:siesta.baseneb":
+    if work.process_type not in (
+        "aiida.workflows:siesta.baseneb",
+        "aiida.workflows:siesta.neb_recovery",
+    ):
         raise ValueError("Select a native SIESTA NEB WorkChain.")
-    if "neb_output_package" not in work.outputs:
+    segments = sorted(
+        (
+            n
+            for n in work.called
+            if isinstance(n, orm.CalcFunctionNode)
+            and n.process_label == "assess_segment"
+            and "status" in n.outputs
+        ),
+        key=lambda n: n.pk,
+    )
+    detail = ""
+    if segments:
+        info = segments[-1].outputs.status.get_dict()
+        if not info["usable"]:
+            detail = escape(info["reason"])
+    valid = [segment for segment in segments if "path" in segment.outputs]
+    if "neb_output_package" in work.outputs:
+        path = work.outputs.neb_output_package
+    elif valid:
+        path = valid[-1].outputs.path
+    else:
+        state = "paused" if work.paused else work.process_state.value
         return ipw.HTML(
-            f"NEB {work.pk} · {escape(work.process_state.value)} · {escape(work.exit_message or 'Reload to check progress.')}"
+            f"NEB {work.pk} · {escape(state)} · "
+            f"{detail or escape(work.process_status or work.exit_message or 'Reload to check progress.')}"
         )
-    path = work.outputs.neb_output_package
     path_uuid = path.uuid
     jobs = [node for node in work.called if isinstance(node, orm.CalcJobNode)]
     converged = False
-    if jobs:
+    if valid:
+        decision = valid[-1].outputs.status.get_dict()
+        converged = decision["native_converged"]
+    elif jobs:
         job = max(jobs, key=lambda n: n.pk)
         repo = job.outputs.retrieved.base.repository
         name = job.get_option("output_filename")
@@ -125,10 +170,53 @@ def result_widget(identifier):
         if converged
         else "Last recorded iteration · convergence unconfirmed"
     )
+    monitor = []
+    diagnosis = ""
+    if valid:
+        if work.is_finished_ok and decision["barrier_stable"] and not converged:
+            state = "Accepted at walltime by barrier stability · native force convergence unconfirmed"
+        elif not work.is_terminated:
+            state = (
+                "Paused" if work.paused else "Running"
+            ) + " · last verified checkpoint"
+        elif not work.is_finished_ok:
+            state = "Incomplete · last verified checkpoint"
+        diagnosis = f"<br>{len(jobs)} calculation attempts"
+        if decision["ranges_ev"]:
+            d1, d2 = decision["ranges_ev"]
+            diagnosis += f"<br>Last three eligible profiles · forward / reverse range: {d1:.5g} / {d2:.5g} eV"
+        else:
+            diagnosis += f"<br>{len(decision['window_ev'])} of 3 eligible profiles"
+        if decision["threshold_ev"] is not None:
+            diagnosis += f" · tolerance {decision['threshold_ev']:.5g} eV"
+        if int(np.argmax(energies)) in (0, len(energies) - 1):
+            diagnosis += "<br>The highest sampled energy is at an endpoint."
+        if work.paused:
+            diagnosis += f"<br>{escape(work.process_status or '')}"
+        if detail:
+            diagnosis += f"<br>{detail}"
+        history = go.FigureWidget()
+        for i, label in enumerate(("Forward", "Reverse")):
+            for j, segment in enumerate(valid):
+                data = segment.outputs.status.get_dict()
+                history.add_scatter(
+                    x=list(range(data["first_step"], data["step"] + 1)),
+                    y=[row[i] for row in data["barriers_ev"]],
+                    mode="lines+markers",
+                    legendgroup=label,
+                    name=label,
+                    showlegend=j == 0,
+                    line={"color": ("#24598e", "#c65f25")[i]},
+                    hovertemplate=f"Attempt {j + 1} · iteration %{{x}} · %{{y:.5f}} eV<extra>{label}</extra>",
+                )
+        history.update_layout(
+            xaxis_title="FLOS iteration", yaxis_title="Sampled barrier (eV)", height=300
+        )
+        monitor.append(history)
     status = ipw.HTML(
         f"<b>{state}</b> · {path.numsteps} images · {path.base.attributes.get('neb_iterations')} iterations"
         f"<br>Sampled barrier from initial / final image: {forward:.4f} / {reverse:.4f} eV"
-        f"<br>Maximum internal-image force: {max(forces[1:-1]):.4f} eV/Å"
+        f"<br>Maximum internal-image force: {max(forces[1:-1]):.4f} eV/Å{diagnosis}"
     )
     graph = go.FigureWidget(
         go.Scatter(x=distance, y=energies - energies[0], mode="lines+markers")
@@ -188,4 +276,4 @@ def result_widget(identifier):
             )
 
     thumbnails.on_click(show_overview)
-    return ipw.VBox([status, graph, image, viewer, thumbnails, overview])
+    return ipw.VBox([status, graph, image, viewer, *monitor, thumbnails, overview])
