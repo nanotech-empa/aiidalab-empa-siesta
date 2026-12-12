@@ -110,7 +110,9 @@ def submission_panel(manager, prepare, constraints):
             status,
         ]
     )
+    form.replica_editor = editor
     form.draft_fields = {
+        "neb_initial_pk": editor.initial_row.pk, "neb_final_pk": editor.last_row.pk,
         "neb_interpolated_images": images, "neb_spring_ev_ang2": spring, "neb_force_tol_ev_ang": tolerance,
         "neb_walltime_restarts": retries, "neb_barrier_tol_ev": threshold,
     }

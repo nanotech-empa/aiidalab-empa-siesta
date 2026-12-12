@@ -356,3 +356,38 @@ def test_assistant_edits_native_draft_and_rejects_stale_revision(configured_subm
     state = registry.call("app_select_atoms", {"expected_revision": reply["state"]["revision"], "indices": [1]})["state"]
     result = registry.call("app_prepare_action", {"expected_revision": state["revision"], "action": "assign_starting_moment"})
     assert "1 1.0" in result["state"]["context"]["initial_spin_block"]["%block DMInitSpin"]
+
+
+def test_assistant_prepares_native_replica_rows(configured_submission):
+    tools = pytest.importorskip("aiidalab_ai_assistant.tools")
+    pytest.importorskip("surfaces_tools.widgets.inputs")
+    from aiida import orm
+    from ase.build import bulk
+
+    scope, _, _ = configured_submission
+    adapter = scope["chat"]._factory()
+    registry = tools.ToolRegistry()
+    adapter.register(registry)
+
+    def draft(tool, **kwargs):
+        state = registry.call("app_get_state", {})
+        result = registry.call(tool, {"expected_revision": state["revision"], **kwargs})
+        assert "error" not in result, result
+        return result["state"]
+
+    draft("app_update_draft", fields={"native_neb": True})
+    a = orm.StructureData(ase=bulk("Si", "diamond", a=5.43)).store()
+    b = a.clone()
+    shifted = b.get_ase().positions
+    shifted[0, 0] += 0.1
+    b.reset_sites_positions(shifted.tolist())
+    b.store()
+    draft("app_update_draft", fields={"neb_initial_pk": a.pk, "neb_final_pk": b.pk})
+    draft("app_prepare_action", action="show_initial_replica")
+    assert scope["structure_selector"].input_structure.uuid == a.uuid
+    state = draft("app_prepare_action", action="insert_after_initial")
+    assert state["fields"]["neb_intermediate_1_pk"] == 0
+    state = draft("app_prepare_action", action="remove_intermediate_1")
+    assert "neb_intermediate_1_pk" not in state["fields"]
+    assert state["fields"]["neb_final_pk"] == b.pk
+    assert not state["execution_actions"]
