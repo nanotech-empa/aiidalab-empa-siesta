@@ -31,7 +31,7 @@ class ConstraintsWidget(ipw.VBox):
         super().__init__(
             [
                 ipw.HTML(
-                    "<b>Constraints</b> · Select atoms in the viewer to fix them during relaxation."
+                    "<b>Constraints</b> · Select atoms in the viewer to keep their positions fixed."
                 ),
                 ipw.HBox([self.fix_button, self.release_button, self.clear_button]),
                 self.status,

@@ -1,11 +1,11 @@
 # SIESTA in AiiDAlab
 
-Use the SIESTA app returned by `list_apps`. The workbench prepares fixed-geometry SCF, relaxation and native SIESTA/FLOS NEB. Calculation History opens existing results and electronic continuations. The embedded panel shares conversations and per-user skills with the standalone assistant.
+Use the SIESTA app returned by `list_apps`. Choose **New calculation** for fixed-geometry SCF or relaxation and **NEB** for a native SIESTA/FLOS path. Calculation History opens existing results and electronic continuations. The embedded panel shares conversations and per-user skills with the standalone assistant.
 
 | Task | Workflow for `open_app` | Native controls |
 | --- | --- | --- |
 | New single point or relaxation | `workbench` | Choose structure, protocol, relax mode, spin, SIESTA code and resources. Preview the FDF. |
-| New path | `neb` | Native SIESTA NEB opens in the workbench. Load the initial replica in the structure viewer before assigning constraints or moments. |
+| New path | `neb` | The NEB form opens directly. Select the endpoints and use **Show** on the initial replica before assigning constraints or moments. |
 | Existing calculation | `history`, `results` or `neb_results` | Pass the source WorkChain UUID. Follow **Open selected SIESTA result** in History. |
 | PDOS, fat bands or STM after relaxation | `pdos`, `bands` or `stm` | Pass the successful electronic WorkChain UUID. Open the selected result and use **Check availability** for the requested observable. |
 

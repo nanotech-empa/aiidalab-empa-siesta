@@ -88,47 +88,38 @@ def workbench_adapter(
     description,
     code,
     resources,
-    neb_toggle,
-    neb_controls,
+    neb_form=None,
 ):
     from aiidalab_ai_assistant.guided import GuidedFormAdapter
     from aiidalab_ai_assistant.structures import StructureTools
 
     structure = StructureTools(manager)
 
-    def neb_form():
-        if neb_toggle.value and neb_controls.children:
-            form = neb_controls.children[0]
-            if hasattr(form, "replica_editor"):
-                return form
-        return None
-
     def fields():
         result = {
             "description": description,
             "protocol": protocol,
-            "relaxation": relaxation,
             "spin_polarized": spin,
             "code_uuid": code.code_select_dropdown,
             "nodes": resources.nodes_widget,
             "tasks_per_node": resources.tasks_per_node_widget,
             "threads_per_task": resources.threads_per_task_widget,
             "walltime": resources.walltime_widget,
-            "native_neb": neb_toggle,
         }
         if spin.value:
             result["starting_moment_muB"] = moments.moment
-        form = neb_form()
-        if form is not None:
-            result.update(form.draft_fields)
-            for i, row in enumerate(form.replica_editor.replica_rows, 1):
+        if neb_form is None:
+            result["relaxation"] = relaxation
+        elif hasattr(neb_form, "replica_editor"):
+            result.update(neb_form.draft_fields)
+            for i, row in enumerate(neb_form.replica_editor.replica_rows, 1):
                 result[f"neb_intermediate_{i}_pk"] = row.pk
         return result
 
     def context():
         source = manager.structure_node
         return {
-            "page": "workbench",
+            "page": "neb" if neb_form is not None else "workbench",
             **structure.context(),
             "structure_uuid": source.uuid
             if source is not None and source.is_stored
@@ -143,15 +134,14 @@ def workbench_adapter(
 
     def buttons():
         result = {}
-        if relaxation.value != "no_relax" or neb_toggle.value:
+        if neb_form is not None or relaxation.value != "no_relax":
             result.update(
                 fix_selected=constraints.fix_button,
                 release_selected=constraints.release_button,
                 clear_constraints=constraints.clear_button,
             )
-        form = neb_form()
-        if form is not None:
-            editor = form.replica_editor
+        if hasattr(neb_form, "replica_editor"):
+            editor = neb_form.replica_editor
             result.update(
                 show_initial_replica=editor.initial_row.show,
                 insert_after_initial=editor.initial_row.insert,

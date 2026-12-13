@@ -89,12 +89,14 @@ The map viewer supports scalar and collinear LDOS on a slab parallel to xy.
 
 ### Native SIESTA nudged elastic band
 
-In **New calculation → Native SIESTA NEB**, the Empa Surfaces replica editor
-selects and interpolates structures. Keep atom order, kinds, cell and periodic
+Choose **NEB** on the SIESTA home page to open the path editor directly.
+**New calculation** opens the single-point and relaxation form.
+In the NEB form, the Empa Surfaces replica editor selects and interpolates
+structures. Keep atom order, kinds, cell and periodic
 boundaries consistent across the path. Cartesian interpolation uses the supplied
 coordinates directly. Use zero interpolated images to submit an explicit path.
-Load the initial endpoint in the main viewer to assign the common electronic
-settings, spin and fixed atoms. The native Lua driver runs to the selected
+Click **Show** on the initial endpoint to open the viewer before assigning
+common electronic settings, spin and fixed atoms. The native Lua driver runs to the selected
 force tolerance within the walltime requested in the resource settings.
 
 The calculation computer needs a Lua-enabled SIESTA and FLOS, including its
@@ -105,7 +107,7 @@ command, run once in the notebook terminal.
 git clone --branch v0.2.2 --recurse-submodules https://github.com/siesta-project/flos.git ~/opt/flos-0.2.2
 ```
 
-For another computer, set the FLOS directory there or make the module available
+For another computer, use **FLOS path override** or make the module available
 in its batch Lua path. The path builder needs the NEB replica editor from the
 [Empa Surfaces app](https://github.com/nanotech-empa/aiidalab-empa-surfaces).
 Open the calculation in History to inspect the sampled energy profile, both
@@ -132,7 +134,7 @@ outputs and can still be opened from History.
 
 ### AI assistant
 
-Open **AI assistant** in New calculation, Calculation History, or a result viewer. The panel uses the
+Open **AI assistant** in New calculation, NEB, Calculation History, or a result viewer. The panel uses the
 shared AiiDAlab AI Assistant when installed. It can read the visible draft, load a stored structure,
 set starting moments and constraints, and help interpret the selected result. Use the notebook's
 native preview, availability check and submission controls to run calculations.

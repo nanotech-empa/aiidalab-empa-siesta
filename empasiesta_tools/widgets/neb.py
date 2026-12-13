@@ -12,7 +12,8 @@ import plotly.graph_objects as go
 from ..neb import neb_builder
 
 
-def submission_panel(manager, prepare, constraints):
+def submission_panel(manager, prepare, constraints, *, electronic_settings, job_settings):
+    """Compose the native path page around the shared SIESTA inputs."""
     try:
         from surfaces_tools.widgets.inputs import NebWidget
     except ImportError:
@@ -25,6 +26,17 @@ def submission_panel(manager, prepare, constraints):
         )
     editor = NebWidget()
     editor.structure_manager = manager
+    viewer = ipw.Accordion(
+        [ipw.VBox([manager, constraints])],
+        titles=["Import structures, view replicas and fix atoms"],
+        selected_index=0 if manager.structure_node is not None else None,
+    )
+
+    def show_viewer(change):
+        if change["new"] is not None:
+            viewer.selected_index = 0
+
+    manager.observe(show_viewer, names="input_structure")
     style = {"description_width": "initial"}
     images = ipw.BoundedIntText(
         value=3,
@@ -49,12 +61,16 @@ def submission_panel(manager, prepare, constraints):
         description="FLOS directory on computer",
         style=style,
         placeholder="Leave empty to use the computer’s Lua module path",
+        layout={"width": "95%"},
     )
-    submit_button = ipw.Button(description="Submit SIESTA NEB", button_style="success")
+    submit_button = ipw.Button(
+        description="Submit SIESTA NEB", button_style="success", layout={"width": "auto", "align_self": "flex-start"}
+    )
     status = ipw.HTML()
 
     def run(_):
         submit_button.disabled = True
+        status.value = ""
         try:
             anchors = editor.validate_replicas()
             base = prepare()
@@ -89,23 +105,34 @@ def submission_panel(manager, prepare, constraints):
     submit_button.on_click(run)
     form = ipw.VBox(
         [
+            ipw.HTML("<h2>Replicas</h2>"),
             ipw.HTML(
-                "Choose endpoints with matching site order and cell. Use consistent periodic images "
-                "for Cartesian interpolation. Load the initial replica in the main viewer for submission."
+                "Enter structure PKs or use <b>From viewer</b>. Keep the same atom order, cell and "
+                "periodic images. Use <b>+</b> to add intermediate structures."
             ),
             editor.initial_row,
             editor.rows_box,
             editor.last_row,
             images,
+            ipw.HTML(
+                "Use zero for a fully specified path. Click <b>Show</b> on the initial replica "
+                "before setting constraints, spin or pseudopotentials."
+            ),
+            viewer,
+            ipw.HTML("<h2>Path optimization</h2>"),
             spring,
             tolerance,
             retries,
             threshold,
             ipw.HTML(
-                "At walltime, an optional barrier tolerance accepts three stable post-warmup profiles. "
-                "Leave it empty to require native force convergence."
+                "Leave barrier tolerance empty to require force convergence. At walltime, a tolerance "
+                "allows acceptance after three stable profiles in both directions following warm-up."
             ),
-            flos,
+            ipw.HTML("<h2>Electronic settings for all replicas</h2>"),
+            electronic_settings,
+            ipw.HTML("<h2>Code and resources</h2>"),
+            job_settings,
+            ipw.Accordion([flos], titles=["FLOS path override"], selected_index=None),
             submit_button,
             status,
         ]

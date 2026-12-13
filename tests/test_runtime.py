@@ -97,8 +97,9 @@ def test_comment_and_obsolete_callbacks_reload_by_uuid(aiida_profile):
 
 
 @pytest.fixture
-def configured_submission(aiida_profile_clean, monkeypatch):
+def configured_submission(aiida_profile_clean, monkeypatch, request):
     import requests
+    from empasiesta_tools import assistant
 
     monkeypatch.setattr(
         requests,
@@ -108,8 +109,11 @@ def configured_submission(aiida_profile_clean, monkeypatch):
         ),
     )
     notebook = Path(__file__).parents[1] / "submit_geometry_optimization.ipynb"
+    query = getattr(request, "param", "")
+    if query == "?assistant_session=test":
+        monkeypatch.setattr(assistant, "handoff", lambda url: {"workflow": "neb"})
     scope = {
-        "jupyter_notebook_url": "http://localhost/submit_geometry_optimization.ipynb",
+        "jupyter_notebook_url": "http://localhost/submit_geometry_optimization.ipynb" + query,
         "display": lambda *a, **k: None,
     }
     for cell in json.loads(notebook.read_text())["cells"]:
@@ -159,12 +163,49 @@ def configured_submission(aiida_profile_clean, monkeypatch):
     return scope, code.uuid, pseudo.uuid
 
 
+def test_home_has_separate_submission_links():
+    from start import get_start_widget
+
+    html = get_start_widget("/apps/apps/siesta/", "/").value
+    assert 'href="/apps/apps/siesta/submit_geometry_optimization.ipynb"' in html
+    assert 'href="/apps/apps/siesta/submit_geometry_optimization.ipynb?workflow=neb"' in html
+    assert 'href="/apps/apps/siesta/search.ipynb"' in html
+
+
 def test_submission_notebook_initializes_on_supported_runtime(configured_submission):
     scope, code_uuid, pseudo_uuid = configured_submission
+    assert scope["neb_form"] is None
+    for name in ("relax_box", "props_drawer", "btn_preview", "btn_submit"):
+        assert scope[name] in scope["ui"].children
     builder = scope["prepare_geometry_optimization"]()
     assert builder.code.uuid == code_uuid
     assert builder.pseudos["Si"].uuid == pseudo_uuid
     assert builder.metadata.label == "SIESTA_calc"
+
+
+@pytest.mark.parametrize("configured_submission", ["?workflow=neb", "?assistant_session=test"], indirect=True)
+def test_neb_page_is_dedicated_to_the_path(configured_submission):
+    scope, _, _ = configured_submission
+    form = scope["neb_form"]
+    assert form in scope["ui"].children
+    assert all(name not in scope for name in ("props_drawer", "btn_submit", "btn_preview"))
+    if not hasattr(form, "replica_editor"):
+        assert "Empa Surfaces" in form.value
+        return
+
+    def descendants(widget):
+        yield widget
+        for child in getattr(widget, "children", ()):
+            yield from descendants(child)
+
+    visible = list(descendants(form))
+    assert visible.index(form.replica_editor.initial_row) < visible.index(scope["protocol"])
+    for name in ("constraints", "spin_checkbox", "initial_moments", "vdw_widget", "kpoints_drawer",
+                 "code_input_widget", "resources", "workflow_description"):
+        assert scope[name] in visible
+    for name in ("relax_box", "relax_mode", "dos_box", "bands_box", "charge_box", "output_accordion"):
+        assert scope[name] not in visible
+    assert sum(getattr(widget, "description", "") == "Submit SIESTA NEB" for widget in visible) == 1
 
 
 def test_fixed_atoms_follow_structure_and_relaxation_mode(configured_submission):
@@ -343,6 +384,9 @@ def test_assistant_edits_native_draft_and_rejects_stale_revision(configured_subm
     registry = tools.ToolRegistry()
     adapter.register(registry)
     before = registry.call("app_get_state", {})
+    assert before["context"]["page"] == "workbench"
+    assert "relaxation" in before["fields"]
+    assert "native_neb" not in before["fields"] and "neb_initial_pk" not in before["fields"]
     assert before["fields"]["code_uuid"] == code_uuid
     assert before["context"]["formula"].startswith("Si")
     assert not before["execution_actions"]
@@ -358,6 +402,7 @@ def test_assistant_edits_native_draft_and_rejects_stale_revision(configured_subm
     assert "1 1.0" in result["state"]["context"]["initial_spin_block"]["%block DMInitSpin"]
 
 
+@pytest.mark.parametrize("configured_submission", ["?workflow=neb"], indirect=True)
 def test_assistant_prepares_native_replica_rows(configured_submission):
     tools = pytest.importorskip("aiidalab_ai_assistant.tools")
     pytest.importorskip("surfaces_tools.widgets.inputs")
@@ -375,7 +420,10 @@ def test_assistant_prepares_native_replica_rows(configured_submission):
         assert "error" not in result, result
         return result["state"]
 
-    draft("app_update_draft", fields={"native_neb": True})
+    initial = registry.call("app_get_state", {})
+    assert initial["context"]["page"] == "neb"
+    assert "relaxation" not in initial["fields"] and "native_neb" not in initial["fields"]
+    assert "neb_initial_pk" in initial["fields"]
     a = orm.StructureData(ase=bulk("Si", "diamond", a=5.43)).store()
     b = a.clone()
     shifted = b.get_ase().positions
