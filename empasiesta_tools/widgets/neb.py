@@ -37,7 +37,7 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
             viewer.selected_index = 0
 
     manager.observe(show_viewer, names="input_structure")
-    style = {"description_width": "initial"}
+    style = {"description_width": "190px"}
     images = ipw.BoundedIntText(
         value=3,
         min=0,
@@ -56,6 +56,7 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
         description="Barrier tolerance (eV)",
         placeholder="Optional · both directions",
         style=style,
+        layout={"width": "390px", "max_width": "100%"},
     )
     flos = ipw.Text(
         description="FLOS directory on computer",
@@ -64,7 +65,9 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
         layout={"width": "95%"},
     )
     submit_button = ipw.Button(
-        description="Submit SIESTA NEB", button_style="success", layout={"width": "auto", "align_self": "flex-start"}
+        description="Submit SIESTA NEB",
+        button_style="success",
+        layout={"width": "auto", "align_self": "flex-start"},
     )
     status = ipw.HTML()
 

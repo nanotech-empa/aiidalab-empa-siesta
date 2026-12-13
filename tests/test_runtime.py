@@ -189,6 +189,12 @@ def test_neb_page_is_dedicated_to_the_path(configured_submission):
     form = scope["neb_form"]
     assert form in scope["ui"].children
     assert all(name not in scope for name in ("props_drawer", "btn_submit", "btn_preview"))
+    advanced = scope["accordion"].children[0]
+    parameters = advanced.children[advanced.titles.index("parameters")].children
+    editable = {field.description for field in parameters if field.layout.display != "none"}
+    assert "mesh-cutoff" in editable
+    assert editable.isdisjoint({"SaveDOS", "Save-HS"})
+    assert "relax_additions" not in advanced.titles
     if not hasattr(form, "replica_editor"):
         assert "Empa Surfaces" in form.value
         return
