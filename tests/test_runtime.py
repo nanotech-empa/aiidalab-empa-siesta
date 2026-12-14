@@ -391,6 +391,7 @@ def test_assistant_edits_native_draft_and_rejects_stale_revision(configured_subm
     adapter.register(registry)
     before = registry.call("app_get_state", {})
     assert before["context"]["page"] == "workbench"
+    assert "siesta_neb" not in before["context"]
     assert "relaxation" in before["fields"]
     assert "native_neb" not in before["fields"] and "neb_initial_pk" not in before["fields"]
     assert before["fields"]["code_uuid"] == code_uuid
@@ -428,6 +429,23 @@ def test_assistant_prepares_native_replica_rows(configured_submission):
 
     initial = registry.call("app_get_state", {})
     assert initial["context"]["page"] == "neb"
+    capabilities = initial["context"]["siesta_neb"]
+    assert capabilities["engine"] == "SIESTA/FLOS"
+    assert capabilities["endpoints"] == "fixed"
+    assert not capabilities["automatic_frame_alignment"]
+    assert not capabilities["automatic_rotation_removal"]
+    assert capabilities["image_evaluation"] == "sequential"
+    assert capabilities["mpi_scope"] == "single image"
+    assert not capabilities["initial_in_viewer"]
+    for field in ("neb.optimize_endpoints", "neb.align_frames", "neb.rotate_frames",
+                  "neb.replicas_per_group", "neb.replica_count", "neb.restart_from"):
+        assert field not in initial["fields"]
+        reply = registry.call("app_update_draft", {
+            "expected_revision": initial["revision"],
+            "fields": {"description": "invalid mixed edit", field: True},
+        })
+        assert "error" in reply
+        assert registry.call("app_get_state", {})["revision"] == initial["revision"]
     assert "relaxation" not in initial["fields"] and "native_neb" not in initial["fields"]
     assert "neb_initial_pk" in initial["fields"]
     a = orm.StructureData(ase=bulk("Si", "diamond", a=5.43)).store()
@@ -436,12 +454,29 @@ def test_assistant_prepares_native_replica_rows(configured_submission):
     shifted[0, 0] += 0.1
     b.reset_sites_positions(shifted.tolist())
     b.store()
-    draft("app_update_draft", fields={"neb_initial_pk": a.pk, "neb_final_pk": b.pk})
-    draft("app_prepare_action", action="show_initial_replica")
+    state = draft("app_update_draft", fields={
+        "neb_initial_pk": a.pk, "neb_final_pk": b.pk, "neb_interpolated_images": 5,
+    })
+    assert state["context"]["siesta_neb"]["planned_images"] == 7
+    state = draft("app_prepare_action", action="show_initial_replica")
     assert scope["structure_selector"].input_structure.uuid == a.uuid
+    assert state["context"]["siesta_neb"]["initial_in_viewer"]
+    draft("app_select_atoms", indices=[2])
+    state = draft("app_prepare_action", action="fix_selected")
+    assert state["context"]["fixed_sites_one_based"] == [2]
     state = draft("app_prepare_action", action="insert_after_initial")
     assert state["fields"]["neb_intermediate_1_pk"] == 0
+    assert state["context"]["siesta_neb"]["planned_images"] == 13
+    state = draft("app_update_draft", fields={"neb_interpolated_images": 2})
+    assert state["context"]["siesta_neb"]["planned_images"] == 7
     state = draft("app_prepare_action", action="remove_intermediate_1")
     assert "neb_intermediate_1_pk" not in state["fields"]
-    assert state["fields"]["neb_final_pk"] == b.pk
+    assert state["context"]["siesta_neb"]["planned_images"] == 4
+    edited = scope["structure_selector"].structure.copy()
+    edited.positions[0, 1] += 0.2
+    scope["structure_selector"].structure = edited
+    assert not registry.call("app_get_state", {})["context"]["siesta_neb"]["initial_in_viewer"]
+    state = draft("app_update_draft", fields={"neb_initial_pk": b.pk, "neb_final_pk": a.pk})
+    assert not state["context"]["siesta_neb"]["initial_in_viewer"]
+    assert state["fields"]["neb_final_pk"] == a.pk
     assert not state["execution_actions"]

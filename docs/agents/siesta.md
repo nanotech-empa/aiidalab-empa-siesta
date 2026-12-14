@@ -5,7 +5,7 @@ Use the SIESTA app returned by `list_apps`. Choose **New calculation** for fixed
 | Task | Workflow for `open_app` | Native controls |
 | --- | --- | --- |
 | New single point or relaxation | `workbench` | Choose structure, protocol, relax mode, spin, SIESTA code and resources. Preview the FDF. |
-| New path | `neb` | The NEB form opens directly. Select the endpoints and use **Show** on the initial replica before assigning constraints or moments. |
+| New path | `neb` | Use the [SIESTA/FLOS controls](neb.md) on the NEB form. Select the endpoints and use **Show** on the initial replica before assigning constraints or moments. |
 | Existing calculation | `history`, `results` or `neb_results` | Pass the source WorkChain UUID. Follow **Open selected SIESTA result** in History. |
 | PDOS, fat bands or STM after relaxation | `pdos`, `bands` or `stm` | Pass the successful electronic WorkChain UUID. Open the selected result and use **Check availability** for the requested observable. |
 

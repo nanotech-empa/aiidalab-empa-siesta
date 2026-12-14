@@ -76,6 +76,31 @@ def history_link(selection):
     return f"./{notebook}?{urlencode(query)}"
 
 
+def _neb_context(form, manager):
+    """Describe the SIESTA path without reading CP2K defaults from the shared editor."""
+    editor = form.replica_editor
+    intervals = len(editor.replica_rows) + 1
+    images = form.draft_fields["neb_interpolated_images"].value
+    # Show can load an identical geometry without changing structure_node.
+    # Editing the geometry can in turn leave input_structure unchanged.
+    source = manager.input_structure
+    initial_pk = editor.initial_row.pk.value
+    return {
+        "engine": "SIESTA/FLOS",
+        "endpoints": "fixed",
+        "automatic_frame_alignment": False,
+        "automatic_rotation_removal": False,
+        "image_evaluation": "sequential",
+        "mpi_scope": "single image",
+        "planned_images": 1 + intervals * (1 + images),
+        "initial_in_viewer": (
+            initial_pk > 0
+            and getattr(source, "pk", None) == initial_pk
+            and bool(manager.structure == source.get_ase())
+        ),
+    }
+
+
 def workbench_adapter(
     url,
     *,
@@ -92,6 +117,10 @@ def workbench_adapter(
 ):
     from aiidalab_ai_assistant.guided import GuidedFormAdapter
     from aiidalab_ai_assistant.structures import StructureTools
+
+    if neb_form is not None and not hasattr(neb_form, "replica_editor"):
+        # A missing or incompatible Surfaces installation shows only a notice.
+        return ResultAdapter(url, "neb", lambda: {"unavailable": neb_form.value})
 
     structure = StructureTools(manager)
 
@@ -110,7 +139,7 @@ def workbench_adapter(
             result["starting_moment_muB"] = moments.moment
         if neb_form is None:
             result["relaxation"] = relaxation
-        elif hasattr(neb_form, "replica_editor"):
+        else:
             result.update(neb_form.draft_fields)
             for i, row in enumerate(neb_form.replica_editor.replica_rows, 1):
                 result[f"neb_intermediate_{i}_pk"] = row.pk
@@ -118,7 +147,7 @@ def workbench_adapter(
 
     def context():
         source = manager.structure_node
-        return {
+        result = {
             "page": "neb" if neb_form is not None else "workbench",
             **structure.context(),
             "structure_uuid": source.uuid
@@ -131,6 +160,9 @@ def workbench_adapter(
             if not moments.needs_selection
             else {},
         }
+        if neb_form is not None:
+            result["siesta_neb"] = _neb_context(neb_form, manager)
+        return result
 
     def buttons():
         result = {}
@@ -140,7 +172,7 @@ def workbench_adapter(
                 release_selected=constraints.release_button,
                 clear_constraints=constraints.clear_button,
             )
-        if hasattr(neb_form, "replica_editor"):
+        if neb_form is not None:
             editor = neb_form.replica_editor
             result.update(
                 show_initial_replica=editor.initial_row.show,

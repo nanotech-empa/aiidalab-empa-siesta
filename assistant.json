@@ -61,9 +61,14 @@
       "path": "docs/agents/siesta.md",
       "topics": [
         "siesta",
-        "flos",
         "dm-initspin"
       ]
+    },
+    {
+      "id": "siesta.neb",
+      "title": "NEB in SIESTA/FLOS and how to distinguish the CP2K form",
+      "path": "docs/agents/neb.md",
+      "topics": ["neb", "flos", "siesta"]
     }
   ]
 }
