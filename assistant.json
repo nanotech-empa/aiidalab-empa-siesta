@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "title": "SIESTA",
+  "notebook": "submit_geometry_optimization.ipynb",
+  "assistant": {
+    "embedded": true
+  },
+  "workflow_pages": {
+    "workbench": {
+      "notebook": "submit_geometry_optimization.ipynb",
+      "title": "Geometry optimization or single point",
+      "aliases": [
+        "geometry_optimization",
+        "scf"
+      ]
+    },
+    "neb": {
+      "notebook": "submit_geometry_optimization.ipynb",
+      "title": "Native SIESTA NEB"
+    },
+    "history": {
+      "notebook": "search.ipynb",
+      "title": "Calculation History",
+      "aliases": [
+        "search"
+      ]
+    },
+    "results": {
+      "notebook": "search.ipynb",
+      "title": "Geometry or electronic result"
+    },
+    "neb_results": {
+      "notebook": "search.ipynb",
+      "title": "NEB profile and recovery"
+    },
+    "pdos": {
+      "notebook": "search.ipynb",
+      "title": "Continue with PDOS"
+    },
+    "bands": {
+      "notebook": "search.ipynb",
+      "title": "Fat bands from a saved calculation",
+      "aliases": [
+        "fat_bands"
+      ]
+    },
+    "stm": {
+      "notebook": "search.ipynb",
+      "title": "STM from a saved calculation"
+    }
+  },
+  "skill_capabilities": [
+    "siesta.workbench",
+    "siesta.analysis",
+    "siesta.neb"
+  ],
+  "workflow_guides": [
+    {
+      "id": "siesta.workflows",
+      "title": "SIESTA calculations, continuations and NEB",
+      "path": "docs/agents/siesta.md",
+      "topics": [
+        "siesta",
+        "dm-initspin"
+      ]
+    },
+    {
+      "id": "siesta.neb",
+      "title": "NEB in SIESTA/FLOS and how to distinguish the CP2K form",
+      "path": "docs/agents/neb.md",
+      "topics": ["neb", "flos", "siesta"]
+    }
+  ]
+}

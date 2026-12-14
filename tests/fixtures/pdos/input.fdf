@@ -1,0 +1,35 @@
+SystemLabel hchain
+NumberOfAtoms 2
+NumberOfSpecies 1
+%block ChemicalSpeciesLabel
+1 1 H
+%endblock ChemicalSpeciesLabel
+LatticeConstant 1.0 Ang
+%block LatticeVectors
+3.20 0.0 0.0
+0.0 9.0 0.0
+0.0 0.0 9.0
+%endblock LatticeVectors
+AtomicCoordinatesFormat Ang
+%block AtomicCoordinatesAndAtomicSpecies
+0.15 4.5 4.5 1
+1.25 4.5 4.5 1
+%endblock AtomicCoordinatesAndAtomicSpecies
+XC.functional GGA
+XC.authors PBE
+PAO.BasisSize DZ
+MeshCutoff 85 Ry
+SaveHS true
+%block kgrid_Monkhorst_Pack
+3 0 0 0.0
+0 1 0 0.0
+0 0 1 0.0
+%endblock kgrid_Monkhorst_Pack
+%block PDOS.kgrid.MonkhorstPack
+4 0 0 0.5
+0 1 0 0.0
+0 0 1 0.0
+%endblock PDOS.kgrid.MonkhorstPack
+%block ProjectedDensityOfStates
+EF -8.0 6.0 0.20 71 eV
+%endblock ProjectedDensityOfStates

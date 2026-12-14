@@ -7,7 +7,7 @@ class CommentsWidget(ipw.VBox):
     def __init__(self, workchain=None):
         if not workchain:
             return
-        self.node = orm.load_node(workchain)
+        self.node_uuid = orm.load_node(workchain).uuid
 
         self.old_comments = ipw.Output()
         btn_add_comment = ipw.Button(description="Add comment")
@@ -18,7 +18,7 @@ class CommentsWidget(ipw.VBox):
 
         with self.old_comments:
             clear_output()
-            for comment in self.node.get_comments():
+            for comment in orm.load_node(self.node_uuid).base.comments.all():
                 print(comment.ctime.strftime("%Y-%m-%d %H:%M"))
                 print(comment.content)
 
@@ -28,9 +28,10 @@ class CommentsWidget(ipw.VBox):
         super().__init__([app])
 
     def on_add_click(self, _=None):
-        self.node.add_comment(self.new_comment.value)
+        node = orm.load_node(self.node_uuid)
+        node.base.comments.add(self.new_comment.value)
         self.new_comment.value = ""
         with self.old_comments:
             clear_output()
-            for comment in self.node.get_comments():
+            for comment in node.base.comments.all():
                 print(comment.ctime.strftime("%Y-%m-%d %H:%M"), comment.content)
