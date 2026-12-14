@@ -99,6 +99,14 @@ Click **Show** on the initial endpoint to open the viewer before assigning
 common electronic settings, spin and fixed atoms. The native Lua driver runs to the selected
 force tolerance within the walltime requested in the resource settings.
 
+**NEB steps before climbing** sets the number of ordinary NEB iterations in
+FLOS. The default is 5. Iteration 6 can then use a climbing image. Set 0 to
+start immediately. FLOS selects qualifying local maxima of the energy profile.
+The global iteration counter continues across walltime restarts. New runs
+cannot finish on force convergence during warm-up. If the forces converge
+without a qualifying maximum, inspect the paused workflow and the energy
+profile before deciding how to continue.
+
 The calculation computer needs a Lua-enabled SIESTA and FLOS, including its
 middleclass submodule. The tested localhost installation uses the following
 command, run once in the notebook terminal.
@@ -124,7 +132,7 @@ pauses immediately. A missing or inconsistent checkpoint requires inspection.
 For force convergence alone, leave **Barrier tolerance (eV)** empty. Entering
 a positive tolerance also permits acceptance at a walltime if both directional
 barriers satisfy it. For each of the last three consecutive verified profiles
-after the FLOS climbing-image warmup, the forward barrier is the highest image
+with an active climbing image, the forward barrier is the highest image
 energy minus the initial energy, and the reverse barrier uses the final energy.
 The range of each series must fit the tolerance. A repeated checkpoint counts
 once. If fresh SCFs change the replica energies at the repeated geometry,

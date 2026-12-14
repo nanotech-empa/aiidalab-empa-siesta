@@ -83,6 +83,7 @@ def neb_builder(
     fixed_indices,
     max_walltime_restarts=5,
     barrier_threshold_ev=None,
+    climbing_after=5,
 ):
     validate_pair(anchors[0], base.structure)
     if not np.allclose(
@@ -107,6 +108,8 @@ def neb_builder(
             )
     if not np.isfinite([spring, tolerance]).all() or min(spring, tolerance) <= 0:
         raise ValueError("The spring and force tolerance must be positive.")
+    if type(climbing_after) is not int or climbing_after < 0:
+        raise ValueError("Enter a nonnegative whole number of NEB steps before climbing.")
     opts = base.options.get_dict()
     if base.code.with_mpi is not None:
         opts["withmpi"] = base.code.with_mpi
@@ -124,7 +127,11 @@ def neb_builder(
             raise ValueError(f"FLOS was not found in {root}.")
         env["LUA_PATH"] = f"{root}/?.lua;{root}/?/init.lua;;"
     opts["environment_variables"] = env
-    native = WorkflowFactory("siesta.neb_recovery").get_builder()
+    workflow = WorkflowFactory("siesta.neb_recovery")
+    if "climbing_after" not in workflow.spec().inputs:
+        raise ValueError("Update the EMPA SIESTA plugin to support climbing-image control.")
+    native = workflow.get_builder()
+    native.climbing_after = orm.Int(climbing_after)
     native.max_walltime_restarts = orm.Int(max_walltime_restarts)
     if barrier_threshold_ev is not None:
         native.barrier_threshold_ev = orm.Float(barrier_threshold_ev)

@@ -18,4 +18,6 @@ Use stored StructureData PKs. For new structures guide the user through **From v
 
 Select the protocol before resources. Check the code and computer. The tested ARM64 localhost SIESTA 5.4.2 build reports MPI only. Start a small NH₃ example with one MPI rank and one thread. The user submits through **Submit SIESTA NEB**.
 
+Use `neb_climbing_after` (NEB steps before climbing) for the number of ordinary NEB iterations, independently of the image count. The default 5 makes iteration 6 the first eligible iteration. Zero enables climbing from iteration 1. The global counter survives walltime restarts. FLOS applies climbing only to qualifying local energy maxima. Check the reported climbing images before claiming that an image climbed. The app requires a climbing image for force convergence or acceptance by barrier stability.
+
 For results read the displayed UUID and the recorded stopping criterion. Distinguish native force convergence from barrier stability accepted at walltime. Inspect a paused process before proposing a targeted resume.

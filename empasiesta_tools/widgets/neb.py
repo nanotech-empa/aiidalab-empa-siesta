@@ -24,19 +24,40 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
         return ipw.HTML(
             "Update the Empa Surfaces app to a version with the NEB replica editor."
         )
-    editor = NebWidget()
-    editor.structure_manager = manager
+    # NGL measures its parent when mounted. Inside a collapsed accordion it
+    # otherwise creates a zero-width canvas that stays blank after Show.
+    contents = ipw.VBox()
     viewer = ipw.Accordion(
-        [ipw.VBox([manager, constraints])],
+        [contents],
         titles=["Import structures, view replicas and fix atoms"],
-        selected_index=0 if manager.structure_node is not None else None,
+        selected_index=None,
     )
+
+    def mount_viewer(change):
+        if change["new"] == 0 and not contents.children:
+            contents.children = (manager, constraints)
+
+    viewer.observe(mount_viewer, names="selected_index")
 
     def show_viewer(change):
         if change["new"] is not None:
             viewer.selected_index = 0
 
     manager.observe(show_viewer, names="input_structure")
+    if manager.structure_node is not None:
+        viewer.selected_index = 0
+
+    class ReplicaEditor(NebWidget):
+        def show_row(self, row):
+            super().show_row(row)
+            # Reopening the same PK need not emit an input_structure event.
+            viewer.selected_index = 0
+            for panel in manager.children:
+                if isinstance(panel, ipw.Accordion) and "View structure" in panel.titles:
+                    panel.selected_index = panel.titles.index("View structure")
+
+    editor = ReplicaEditor()
+    editor.structure_manager = manager
     style = {"description_width": "190px"}
     images = ipw.BoundedIntText(
         value=3,
@@ -49,6 +70,20 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
     tolerance = ipw.FloatText(
         value=0.04, description="Force tolerance (eV/Å)", style=style
     )
+    climbing_after = ipw.BoundedIntText(
+        description="NEB steps before climbing", value=5, min=0, max=2**31 - 1, style=style
+    )
+    climbing_hint = ipw.HTML()
+
+    def explain_climbing(_=None):
+        delay = climbing_after.value
+        climbing_hint.value = (
+            f"Climbing starts at iteration <b>{delay + 1}</b> for eligible energy maxima. "
+            "Use 0 to enable climbing immediately. Restarts keep the iteration count."
+        )
+
+    climbing_after.observe(explain_climbing, names="value")
+    explain_climbing()
     retries = ipw.IntText(
         description="Automatic walltime restarts", value=5, style=style
     )
@@ -97,6 +132,7 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
                 constraints.fixed_indices,
                 retries.value,
                 float(threshold.value) if threshold.value.strip() else None,
+                climbing_after=climbing_after.value,
             )
             node = submit(builder)
             status.value = f'<a target="_blank" href="./view_neb.ipynb?uuid={node.uuid}">SIESTA NEB {node.pk}</a>'
@@ -125,11 +161,13 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
             ipw.HTML("<h2>Path optimization</h2>"),
             spring,
             tolerance,
+            climbing_after,
+            climbing_hint,
             retries,
             threshold,
             ipw.HTML(
                 "Leave barrier tolerance empty to require force convergence. At walltime, a tolerance "
-                "allows acceptance after three stable profiles in both directions following warm-up."
+                "allows acceptance after three stable profiles in both directions with an active climbing image."
             ),
             ipw.HTML("<h2>Electronic settings for all replicas</h2>"),
             electronic_settings,
@@ -144,6 +182,7 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
     form.draft_fields = {
         "neb_initial_pk": editor.initial_row.pk, "neb_final_pk": editor.last_row.pk,
         "neb_interpolated_images": images, "neb_spring_ev_ang2": spring, "neb_force_tol_ev_ang": tolerance,
+        "neb_climbing_after": climbing_after,
         "neb_walltime_restarts": retries, "neb_barrier_tol_ev": threshold,
     }
     return form
@@ -172,7 +211,7 @@ def result_widget(identifier):
     detail = ""
     if segments:
         info = segments[-1].outputs.status.get_dict()
-        if not info["usable"]:
+        if "reason" in info:
             detail = escape(info["reason"])
     valid = [segment for segment in segments if "path" in segment.outputs]
     if "neb_output_package" in work.outputs:
@@ -222,6 +261,14 @@ def result_widget(identifier):
         elif not work.is_finished_ok:
             state = "Incomplete · last verified checkpoint"
         diagnosis = f"<br>{len(jobs)} calculation attempts"
+        if "climbing_images" in decision:
+            if decision["step"] <= decision["ci_after"]:
+                phase = f"Ordinary NEB · climbing enabled at iteration {decision['ci_after'] + 1}"
+            elif decision["climbing_images"]:
+                phase = "Climbing image indices: " + ", ".join(map(str, decision["climbing_images"]))
+            else:
+                phase = "Climbing enabled · no qualifying energy maximum"
+            diagnosis += f"<br>{phase}"
         if decision["ranges_ev"]:
             d1, d2 = decision["ranges_ev"]
             diagnosis += f"<br>Last three eligible profiles · forward / reverse range: {d1:.5g} / {d2:.5g} eV"
@@ -327,6 +374,7 @@ def result_widget(identifier):
     if valid:
         widget.checkpoint_summary.update(
             ranges_ev=decision["ranges_ev"], threshold_ev=decision["threshold_ev"],
+            climbing_after=decision.get("ci_after"), climbing_images=decision.get("climbing_images"),
             native_force_converged=converged, latest_assessment=segments[-1].outputs.status.uuid,
             checkpoint_assessment=valid[-1].outputs.status.uuid,
         )

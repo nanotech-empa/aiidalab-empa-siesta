@@ -93,6 +93,7 @@ def _neb_context(form, manager):
         "image_evaluation": "sequential",
         "mpi_scope": "single image",
         "planned_images": 1 + intervals * (1 + images),
+        "first_climbing_iteration": form.draft_fields["neb_climbing_after"].value + 1,
         "initial_in_viewer": (
             initial_pk > 0
             and getattr(source, "pk", None) == initial_pk
