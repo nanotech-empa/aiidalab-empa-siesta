@@ -12,9 +12,16 @@ Both SIESTA and Surfaces declare `neb` and `neb_results`. Use the requested engi
 
 ## On the SIESTA page
 
-The NEB optimizer is fixed in the Lua driver. It uses conjugate gradients
-with an L-BFGS line search. The form has no selector for FIRE or standalone
-L-BFGS. Changing the climbing delay or the force tolerance keeps the same optimizer.
+Set `neb_optimizer` to `cg` (default), `fire` or `lbfgs`. CG uses an L-BFGS
+line search. Selecting `lbfgs` runs standalone L-BFGS. The recorded Lua script
+retains the selection on restart. The climbing delay is independent.
+
+When `fire` is selected, warn the user before submission. For each moving
+image with all atomic NEB forces nonzero, [FLOS 0.2.2 FIRE](https://github.com/siesta-project/flos/blob/756672a6d3437d65cfc094e24e28f390fe50e315/flos/optima/fire.lua#L229-L254)
+zeros the force on atom 1 after the convergence check, even without explicit
+constraints. Check which element is first and whether its motion matters.
+Read `neb_optimizer` on the results page. An unknown value means the script
+did not declare a recognized choice.
 
 Read `app_get_state` before editing. Use only its current fields and draft actions, with the latest revision. Read `context.siesta_neb` for the planned image count and viewer state. Prefer the installed `siesta-neb` skill for detailed setup and convergence questions. Keep SIESTA selected when a requested CP2K option is unavailable and explain the limitation.
 

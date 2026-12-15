@@ -7,12 +7,38 @@ from pathlib import Path
 
 from aiida import orm
 from aiida.engine import submit
+from aiida_siesta.utils.neb_driver import OPTIMIZERS, script_optimizer
 import ipywidgets as ipw
 import numpy as np
 import plotly.graph_objects as go
 from plumpy import run_with_portal
 
 from ..neb import extract_neb_image, neb_builder, replica_structure, replica_xyz, saved_replicas
+
+OPTIMIZER_LABELS = {"cg": "CG", "fire": "FIRE", "lbfgs": "L-BFGS"}
+FIRE_WARNING = (
+    '<div role="alert" style="border-left:4px solid #c47b17;padding:6px 12px">'
+    '<b>FIRE can hold atom 1 in place.</b> In each moving image, FLOS 0.2.2 '
+    'checks convergence first. If all atomic NEB forces are nonzero, it then '
+    'sets the force on atom 1 to zero for that step, even without explicit constraints. '
+    'Check the atom order before using FIRE. '
+    '<a target="_blank" rel="noopener" href="https://github.com/siesta-project/flos/blob/'
+    '756672a6d3437d65cfc094e24e28f390fe50e315/flos/optima/fire.lua#L229-L254">'
+    'FLOS 0.2.2 source</a> · '
+    '<a target="_blank" rel="noopener" href="https://github.com/siesta-project/flos/blob/'
+    '756672a6d3437d65cfc094e24e28f390fe50e315/examples/neb_simple.lua#L59-L67">'
+    'NEB example</a></div>'
+)
+
+
+def _run_from_widget(button, action, *args):
+    """Run AiiDA calcfunctions from a Jupyter callback outside the cell's portal."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        action(*args)
+    else:
+        button.task = loop.create_task(run_with_portal(action, *args))
 
 
 def submission_panel(manager, prepare, constraints, *, electronic_settings, job_settings):
@@ -70,6 +96,23 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
         style=style,
     )
     spring = ipw.FloatText(value=1.0, description="Spring (eV/Å²)", style=style)
+    optimizer = ipw.Dropdown(
+        description="NEB optimizer",
+        options=[(OPTIMIZER_LABELS[key], key) for key in OPTIMIZERS],
+        value="cg",
+        style=style,
+    )
+    optimizer_hint = ipw.HTML()
+
+    def explain_optimizer(_=None):
+        optimizer_hint.value = {
+            "cg": "Conjugate gradients with a Polak–Ribière update, Powell restart and L-BFGS line search.",
+            "lbfgs": "Standalone L-BFGS with a separate history for each moving image.",
+            "fire": FIRE_WARNING,
+        }[optimizer.value]
+
+    optimizer.observe(explain_optimizer, names="value")
+    explain_optimizer()
     tolerance = ipw.FloatText(
         value=0.04, description="Force tolerance (eV/Å)", style=style
     )
@@ -109,8 +152,7 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
     )
     status = ipw.HTML()
 
-    def run(_):
-        submit_button.disabled = True
+    def run():
         status.value = ""
         try:
             anchors = editor.validate_replicas()
@@ -136,6 +178,7 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
                 retries.value,
                 float(threshold.value) if threshold.value.strip() else None,
                 climbing_after=climbing_after.value,
+                optimizer=optimizer.value,
             )
             node = submit(builder)
             status.value = f'<a target="_blank" href="./view_neb.ipynb?uuid={node.uuid}">SIESTA NEB {node.pk}</a>'
@@ -144,7 +187,12 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
         finally:
             submit_button.disabled = False
 
-    submit_button.on_click(run)
+    def submit_selected(_):
+        if not submit_button.disabled:
+            submit_button.disabled = True
+            _run_from_widget(submit_button, run)
+
+    submit_button.on_click(submit_selected)
     form = ipw.VBox(
         [
             ipw.HTML("<h2>Replicas</h2>"),
@@ -162,6 +210,8 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
             ),
             viewer,
             ipw.HTML("<h2>Path optimization</h2>"),
+            optimizer,
+            optimizer_hint,
             spring,
             tolerance,
             climbing_after,
@@ -186,6 +236,7 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
         "neb_initial_pk": editor.initial_row.pk, "neb_final_pk": editor.last_row.pk,
         "neb_interpolated_images": images, "neb_spring_ev_ang2": spring, "neb_force_tol_ev_ang": tolerance,
         "neb_climbing_after": climbing_after,
+        "neb_optimizer": optimizer,
         "neb_walltime_restarts": retries, "neb_barrier_tol_ev": threshold,
     }
     return form
@@ -210,6 +261,9 @@ def result_widget(identifier):
         "aiida.workflows:siesta.neb_recovery",
     ):
         raise ValueError("Select a native SIESTA NEB WorkChain.")
+    optimizer = script_optimizer(work.inputs.neb_script) if "neb_script" in work.inputs else None
+    method = f" · Optimizer {OPTIMIZER_LABELS[optimizer]}" if optimizer else ""
+    warning = FIRE_WARNING if optimizer == "fire" else ""
     segments = sorted(
         (
             n
@@ -233,10 +287,11 @@ def result_widget(identifier):
     else:
         state = "paused" if work.paused else work.process_state.value
         widget = ipw.HTML(
-            f"NEB {work.pk} · {escape(state)} · "
+            f"NEB {work.pk} · {escape(state)}{method} · "
             f"{detail or escape(work.process_status or work.exit_message or 'Reload to check progress.')}"
+            f"{warning}"
         )
-        widget.checkpoint_summary = {"process_uuid": work.uuid, "state": state,
+        widget.checkpoint_summary = {"process_uuid": work.uuid, "state": state, "neb_optimizer": optimizer,
                                      "message": info["reason"] if detail else work.process_status or work.exit_message}
         return widget
     path_uuid = path.uuid
@@ -314,8 +369,9 @@ def result_widget(identifier):
         monitor.append(history)
     status = ipw.HTML(
         f"<b>{state}</b> · {path.numsteps} images · {path.base.attributes.get('neb_iterations')} iterations"
+        f"{method}"
         f"<br>Sampled barrier from initial / final image: {forward:.4f} / {reverse:.4f} eV"
-        f"<br>Maximum internal-image force: {max(forces[1:-1]):.4f} eV/Å{diagnosis}"
+        f"<br>Maximum internal-image force: {max(forces[1:-1]):.4f} eV/Å{diagnosis}{warning}"
     )
     graph = go.FigureWidget(
         go.Scatter(x=distance, y=energies - energies[0], mode="lines+markers")
@@ -415,13 +471,7 @@ def result_widget(identifier):
         if save.disabled:
             return
         image.disabled = save.disabled = True
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            store_image(image.value)
-        else:
-            # Jupyter widget callbacks run outside the portal AiiDA opens for cells.
-            save.task = loop.create_task(run_with_portal(store_image, image.value))
+        _run_from_widget(save, store_image, image.value)
 
     save.on_click(save_selected)
     thumbnails.on_click(show_overview)
@@ -441,6 +491,7 @@ def result_widget(identifier):
     widget.checkpoint_summary = {
         "process_uuid": work.uuid, "path_uuid": path_uuid, "state": state,
         "saved_replicas": replicas,
+        "neb_optimizer": optimizer,
         "attempts": len(jobs), "iteration": path.base.attributes.get("neb_iterations"),
         "barrier_forward_ev": float(forward), "barrier_reverse_ev": float(reverse),
         "max_internal_force_ev_ang": float(max(forces[1:-1])),

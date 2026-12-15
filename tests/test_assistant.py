@@ -25,11 +25,13 @@ def test_siesta_count_ignores_shared_cp2k_replica_control(anchors, per_interval)
         draft_fields={
             "neb_interpolated_images": SimpleNamespace(value=per_interval),
             "neb_climbing_after": SimpleNamespace(value=2),
+            "neb_optimizer": SimpleNamespace(value="lbfgs"),
         },
     )
     context = _neb_context(form, SimpleNamespace(input_structure=None))
     assert context["planned_images"] == 7
     assert context["first_climbing_iteration"] == 3
+    assert context["optimizer"] == "lbfgs"
     assert not context["initial_in_viewer"]
 
 

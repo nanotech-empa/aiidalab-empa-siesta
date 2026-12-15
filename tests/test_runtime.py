@@ -475,6 +475,12 @@ def test_assistant_prepares_native_replica_rows(configured_submission):
     assert "relaxation" not in initial["fields"] and "native_neb" not in initial["fields"]
     assert "neb_initial_pk" in initial["fields"]
     assert initial["fields"]["neb_climbing_after"] == 5
+    assert initial["fields"]["neb_optimizer"] == "cg"
+    for method in ("fire", "lbfgs", "cg"):
+        state = draft("app_update_draft", fields={"neb_optimizer": method})
+        context = state["context"]["siesta_neb"]
+        assert context["optimizer"] == method
+        assert context["fire_may_hold_atom_1"] == (method == "fire")
     assert capabilities["first_climbing_iteration"] == 6
     for steps in (0, 2):
         state = draft("app_update_draft", fields={"neb_climbing_after": steps})
@@ -515,10 +521,12 @@ def test_assistant_prepares_native_replica_rows(configured_submission):
 
 
 @pytest.mark.parametrize("configured_submission", ["?workflow=neb"], indirect=True)
-def test_neb_submission_passes_climbing_delay(configured_submission, monkeypatch):
+def test_neb_submission_passes_optimizer_and_climbing_delay(configured_submission, monkeypatch):
+    import asyncio
     from types import SimpleNamespace
 
     from aiida import orm
+    from aiida_siesta.utils.neb_driver import script_optimizer
     from ase.build import bulk
     from empasiesta_tools.widgets import neb
 
@@ -539,11 +547,27 @@ def test_neb_submission_passes_climbing_delay(configured_submission, monkeypatch
 
     monkeypatch.setattr(neb, "submit", capture)
     button = next(w for w in form.children if getattr(w, "description", "") == "Submit SIESTA NEB")
-    for delay in (0, 2):
-        form.draft_fields["neb_climbing_after"].value = delay
+    optimizer = form.draft_fields["neb_optimizer"]
+    assert optimizer.value == "cg"
+
+    async def click_from_notebook():
         button.click()
+        assert button.disabled
+        await button.task
+        assert not button.disabled
+
+    for delay, method in ((0, "cg"), (2, "fire"), (5, "lbfgs")):
+        optimizer.value = method
+        warning = form.children[form.children.index(optimizer) + 1].value
+        assert ("atom 1" in warning and "flos/optima/fire.lua" in warning) == (method == "fire")
+        form.draft_fields["neb_climbing_after"].value = delay
+        if method == "fire":
+            asyncio.run(click_from_notebook())
+        else:
+            button.click()
         assert "SIESTA NEB 1" in form.children[-1].value, form.children[-1].value
         builder = submitted.pop()
         assert builder.climbing_after.value == delay
+        assert script_optimizer(builder.neb_script) == method
         assert builder.starting_path.numsteps == 5
         assert "neb_climbing_after" in builder.neb_script.get_content()

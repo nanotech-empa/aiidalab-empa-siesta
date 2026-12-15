@@ -87,6 +87,8 @@ def _neb_context(form, manager):
     initial_pk = editor.initial_row.pk.value
     return {
         "engine": "SIESTA/FLOS",
+        "optimizer": form.draft_fields["neb_optimizer"].value,
+        "fire_may_hold_atom_1": form.draft_fields["neb_optimizer"].value == "fire",
         "endpoints": "fixed",
         "automatic_frame_alignment": False,
         "automatic_rotation_removal": False,

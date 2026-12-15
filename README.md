@@ -99,9 +99,18 @@ Click **Show** on the initial endpoint to open the viewer before assigning
 common electronic settings, spin and fixed atoms. The native Lua driver runs to the selected
 force tolerance within the walltime requested in the resource settings.
 
-The SIESTA NEB driver uses conjugate gradients (CG) with an L-BFGS line
-search for each moving image. The form does not currently offer FIRE or
-standalone L-BFGS.
+Use **Path optimization → NEB optimizer** to choose one FLOS optimizer
+per moving image. **CG** is the default, with a Polak–Ribière update,
+Powell restart and an L-BFGS line search. **L-BFGS** runs on its own with
+an initial inverse Hessian scale of 1/50. **FIRE** uses the global direction
+and displacement correction with an initial time step of 1 fs from the
+[FLOS NEB example](https://github.com/siesta-project/flos/blob/756672a6d3437d65cfc094e24e28f390fe50e315/examples/neb_simple.lua#L59-L67).
+The selected optimizer travels with the stored Lua script on every attempt.
+
+**FIRE can hold atom 1 in place.** For each image, [FLOS 0.2.2](https://github.com/siesta-project/flos/blob/756672a6d3437d65cfc094e24e28f390fe50e315/flos/optima/fire.lua#L229-L254)
+checks convergence first. If every atom has a nonzero NEB force, FIRE
+then zeros the force on atom 1 for the step. Check that this behavior
+is appropriate for the first site in your atom ordering.
 
 **NEB steps before climbing** sets the number of ordinary NEB iterations in
 FLOS. The default is 5. Iteration 6 can then use a climbing image. Set 0 to

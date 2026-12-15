@@ -7,7 +7,7 @@ from aiida import orm
 from aiida.engine import calcfunction
 from aiida.orm.nodes.data.structure import Kind
 from aiida.plugins import WorkflowFactory
-import aiida_siesta
+from aiida_siesta.utils.neb_driver import neb_script
 from ase.io import write
 import numpy as np
 
@@ -133,6 +133,7 @@ def neb_builder(
     max_walltime_restarts=5,
     barrier_threshold_ev=None,
     climbing_after=5,
+    optimizer="cg",
 ):
     validate_pair(anchors[0], base.structure)
     if not np.allclose(
@@ -213,9 +214,7 @@ def neb_builder(
     native.parameters = orm.Dict(params)
     native.options = orm.Dict(opts)
     native.spring_constant = orm.Float(spring)
-    native.neb_script = orm.SinglefileData(
-        Path(aiida_siesta.__file__).parent / "examples/fixtures/lua_scripts/neb.lua"
-    )
+    native.neb_script = neb_script(optimizer)
     native.starting_path = starting_path(
         orm.Int(intermediates), **{f"image_{i}": n for i, n in enumerate(anchors)}
     )
