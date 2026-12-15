@@ -26,6 +26,7 @@ def test_siesta_count_ignores_shared_cp2k_replica_control(anchors, per_interval)
             "neb_interpolated_images": SimpleNamespace(value=per_interval),
             "neb_climbing_after": SimpleNamespace(value=2),
             "neb_optimizer": SimpleNamespace(value="lbfgs"),
+            "neb_relax_endpoints": SimpleNamespace(value=False),
         },
     )
     context = _neb_context(form, SimpleNamespace(input_structure=None))
@@ -100,6 +101,8 @@ def test_history_routes_only_matching_results(aiida_profile_clean):
             "analysis": [workflow],
         }
     assert route(neb, "neb_results").startswith("./view_neb.ipynb?")
+    prepared = orm.WorkChainNode(process_type="aiida.workflows:siesta_app.neb").store()
+    assert route(prepared, "neb_results").startswith("./view_neb.ipynb?")
     assert route(neb, "pdos") is None
     assert route(source, "neb_results") is None
     assert route(orm.Dict({}).store(), "results") is None

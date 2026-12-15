@@ -4,13 +4,23 @@ Both SIESTA and Surfaces declare `neb` and `neb_results`. Use the requested engi
 
 | Question | SIESTA/FLOS | CP2K in Surfaces |
 |---|---|---|
-| Endpoints | Fixed during NEB. Offer separate, consistent relaxations in the SIESTA workbench if needed. | Check `neb.optimize_endpoints` on the active CP2K form. |
+| Endpoints | Fixed during NEB. Use `neb_relax_endpoints` to relax both before interpolation if available. | Check `neb.optimize_endpoints` on the active CP2K form. |
 | Rigid motion | No automatic frame alignment or rotation removal. Prepare molecular endpoints in a common frame before interpolation. | Check `neb.align_frames` and `neb.rotate_frames`. |
 | Image count | Interpolated images **per interval**. With only two endpoints, seven total means five interpolated. | `neb.replica_count` is the total. |
 | Parallelism | FLOS evaluates one image at a time. MPI ranks work together on each electronic calculation. Thread support depends on the executable. | Check replica grouping and `NPROC_REP` in the CP2K resource layout. |
 | Recovery | Inspect `siesta.neb_recovery` and the SIESTA checkpoint. | `review_neb_continuation` and `neb.restart_from` belong to CP2K. |
 
 ## On the SIESTA page
+
+When `neb_relax_endpoints` is false, check whether the supplied endpoints
+are already relaxed with the requested SIESTA settings. Set it to true when
+the user wants both optimized first. Explain the cost of the two additional
+fixed-cell CG relaxations. The app checks geometry, fixed sites and forces
+on mobile atoms before interpolating. Explicit intermediates remain in the
+starting path. The parent `siesta_app.neb` runs `siesta.neb_recovery` only
+after both checks pass. Inspect `endpoint_relaxations` and the specific
+paused child, if any. Report the two relaxed structure PKs separately from
+the original inputs. If the field is absent, offer separate relaxations.
 
 Set `neb_optimizer` to `cg` (default), `fire` or `lbfgs`. CG uses an L-BFGS
 line search. Selecting `lbfgs` runs standalone L-BFGS. The recorded Lua script

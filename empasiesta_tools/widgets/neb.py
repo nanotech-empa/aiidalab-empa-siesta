@@ -13,7 +13,7 @@ import numpy as np
 import plotly.graph_objects as go
 from plumpy import run_with_portal
 
-from ..neb import extract_neb_image, neb_builder, replica_structure, replica_xyz, saved_replicas
+from ..neb import NEB_TYPES, PREPARED_NEB, extract_neb_image, neb_builder, replica_structure, replica_xyz, saved_replicas
 
 OPTIMIZER_LABELS = {"cg": "CG", "fire": "FIRE", "lbfgs": "L-BFGS"}
 FIRE_WARNING = (
@@ -87,6 +87,25 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
 
     editor = ReplicaEditor()
     editor.structure_manager = manager
+    relax_endpoints = ipw.Checkbox(
+        description="Relax both endpoints with SIESTA before NEB",
+        value=False,
+        indent=False,
+        layout={"width": "auto"},
+    )
+    endpoint_hint = ipw.HTML()
+
+    def explain_endpoints(_=None):
+        endpoint_hint.value = (
+            "Run two fixed-cell CG relaxations in sequence using the electronic settings, fixed atoms "
+            "and force tolerance below. After both pass, interpolate and start NEB automatically. "
+            "Manually supplied intermediate structures are kept as initial guesses."
+            if relax_endpoints.value else
+            "Use the supplied endpoints as they are. Both stay fixed during NEB."
+        )
+
+    relax_endpoints.observe(explain_endpoints, names="value")
+    explain_endpoints()
     style = {"description_width": "190px"}
     images = ipw.BoundedIntText(
         value=3,
@@ -179,6 +198,7 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
                 float(threshold.value) if threshold.value.strip() else None,
                 climbing_after=climbing_after.value,
                 optimizer=optimizer.value,
+                relax_endpoints=relax_endpoints.value,
             )
             node = submit(builder)
             status.value = f'<a target="_blank" href="./view_neb.ipynb?uuid={node.uuid}">SIESTA NEB {node.pk}</a>'
@@ -203,6 +223,8 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
             editor.initial_row,
             editor.rows_box,
             editor.last_row,
+            relax_endpoints,
+            endpoint_hint,
             images,
             ipw.HTML(
                 "Use zero for a fully specified path. Click <b>Show</b> on the initial replica "
@@ -237,6 +259,7 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
         "neb_interpolated_images": images, "neb_spring_ev_ang2": spring, "neb_force_tol_ev_ang": tolerance,
         "neb_climbing_after": climbing_after,
         "neb_optimizer": optimizer,
+        "neb_relax_endpoints": relax_endpoints,
         "neb_walltime_restarts": retries, "neb_barrier_tol_ev": threshold,
     }
     return form
@@ -252,14 +275,61 @@ def _xyz_download(path, index=None):
     )
 
 
+def _prepared_result(parent):
+    """Show preparation links while waiting and reuse the native viewer when ready."""
+    from aiida.common.links import LinkType
+
+    children = {
+        link.link_label: link.node
+        for link in parent.base.links.get_outgoing(link_type=LinkType.CALL_WORK).all()
+    }
+    refs = {}
+    lines = []
+    for role, index in (("initial", 0), ("final", len(parent.inputs.anchors) - 1)):
+        original = parent.inputs.anchors[f"image_{index}"]
+        relax = children.get(f"relax_{role}")
+        info = {"original_pk": original.pk, "original_uuid": original.uuid}
+        line = f"{role.capitalize()} endpoint · PK {original.pk}"
+        if relax is None:
+            line += " · not started"
+        else:
+            state = "paused" if relax.paused else relax.process_state.value
+            info.update(workflow_pk=relax.pk, workflow_uuid=relax.uuid, state=state)
+            line += f" · CG {relax.pk} ({state})"
+            if relax.paused:
+                line += f" · {escape(relax.process_status or 'Inspect this relaxation before resuming.')}"
+            if f"relaxed_{role}" in parent.outputs:
+                result = parent.outputs[f"relaxed_{role}"]
+                info.update(relaxed_pk=result.pk, relaxed_uuid=result.uuid)
+                line += (f' → <a target="_blank" rel="noopener" href="./export_structure.ipynb?uuid={result.uuid}">'
+                         f'PK {result.pk} · View &amp; export</a>')
+        lines.append(line)
+        refs[role] = info
+    native = children.get("neb")
+    if native is None:
+        state = "paused" if parent.paused else parent.process_state.value
+        message = parent.exit_message or parent.process_status or "Reload to check progress."
+        widget = ipw.HTML(f"<b>Endpoint preparation · {state}</b><br>{escape(message)}")
+        widget.checkpoint_summary = {
+            "state": state, "message": message, "neb_optimizer": script_optimizer(parent.inputs.neb_script)
+        }
+    else:
+        widget = result_widget(native.uuid)
+        lines.append(f"Native NEB {native.pk} · Starting path {native.inputs.starting_path.pk}")
+        widget.checkpoint_summary["native_uuid"] = native.uuid
+    target = widget if isinstance(widget, ipw.HTML) else widget.children[0]
+    target.value += "<br>" + "<br>".join(lines)
+    widget.checkpoint_summary.update(process_uuid=parent.uuid, endpoint_relaxations=refs)
+    return widget
+
+
 def result_widget(identifier):
     from aiidalab_widgets_base.viewers import StructureDataViewer
 
     work = orm.load_node(identifier)
-    if work.process_type not in (
-        "aiida.workflows:siesta.baseneb",
-        "aiida.workflows:siesta.neb_recovery",
-    ):
+    if work.process_type == PREPARED_NEB:
+        return _prepared_result(work)
+    if work.process_type not in NEB_TYPES:
         raise ValueError("Select a native SIESTA NEB WorkChain.")
     optimizer = script_optimizer(work.inputs.neb_script) if "neb_script" in work.inputs else None
     method = f" · Optimizer {OPTIMIZER_LABELS[optimizer]}" if optimizer else ""

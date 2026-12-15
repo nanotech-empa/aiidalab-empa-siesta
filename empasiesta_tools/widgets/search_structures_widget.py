@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from html import escape
 from IPython.display import display
 from empasiesta_tools import utils
+from empasiesta_tools.neb import NEB_TYPES, PREPARED_NEB
 
 
 VIEWERS = {
@@ -58,7 +59,7 @@ class SearchStructuresWidget(ipw.VBox):
     # ------------------------------------------------------------------
     def _find_siesta_workchains(self, start, end):
         filters = {
-            "or": [{"label": "SIESTA_calc"}, {"process_type": {"in": ["aiida.workflows:siesta.baseneb", "aiida.workflows:siesta.neb_recovery"]}}],
+            "or": [{"label": "SIESTA_calc"}, {"process_type": {"in": list(NEB_TYPES)}}],
             "ctime": {
                 "and": [
                     {"<=": end},
@@ -76,6 +77,7 @@ class SearchStructuresWidget(ipw.VBox):
         clean_wcs = [
             wc for wc in workchains
             if not wc.base.extras.get("obsolete", False)
+            and not (wc.process_type in NEB_TYPES and getattr(wc.caller, "process_type", None) == PREPARED_NEB)
         ]
 
         return clean_wcs
@@ -150,11 +152,22 @@ class SearchStructuresWidget(ipw.VBox):
             wc_label = wc.label
             wc_pk = wc.pk
 
-            if wc.process_type in ("aiida.workflows:siesta.baseneb", "aiida.workflows:siesta.neb_recovery"):
+            if wc.process_type in NEB_TYPES:
                 link = f'<a target="_blank" href="./view_neb.ipynb?uuid={wc.uuid}">SIESTA NEB {wc.pk}</a>'
-                status = "<br>".join(self._status_lines(wc))
+                if wc.process_type == PREPARED_NEB:
+                    count = 1 + (len(wc.inputs.anchors) - 1) * (1 + wc.inputs.intermediates.value)
+                    children = [child for child in wc.called if isinstance(child, WorkChainNode)]
+                    status = "<br>".join(
+                        f"{escape(child.description or child.label)} · {child.pk} · "
+                        + ("paused" if child.paused else child.process_state.value)
+                        for child in children
+                    )
+                    status = escape(wc.exit_message or wc.process_state.value) + "<br>" + status
+                else:
+                    count = wc.inputs.starting_path.numsteps
+                    status = "<br>".join(self._status_lines(wc))
                 html += (f"<tr><td>{ctime_str}</td><td>{link}<br>{escape(wc.description)}<br>{status}</td>"
-                         f"<td>{wc.inputs.starting_path.numsteps} images</td></tr>")
+                         f"<td>{count} images</td></tr>")
                 continue
 
             # clickable description

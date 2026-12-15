@@ -476,6 +476,10 @@ def test_assistant_prepares_native_replica_rows(configured_submission):
     assert "neb_initial_pk" in initial["fields"]
     assert initial["fields"]["neb_climbing_after"] == 5
     assert initial["fields"]["neb_optimizer"] == "cg"
+    assert initial["fields"]["neb_relax_endpoints"] is False
+    state = draft("app_update_draft", fields={"neb_relax_endpoints": True})
+    assert state["context"]["siesta_neb"]["relax_endpoints_before_neb"] is True
+    assert state["context"]["siesta_neb"]["endpoints"] == "fixed"
     for method in ("fire", "lbfgs", "cg"):
         state = draft("app_update_draft", fields={"neb_optimizer": method})
         context = state["context"]["siesta_neb"]
@@ -571,3 +575,25 @@ def test_neb_submission_passes_optimizer_and_climbing_delay(configured_submissio
         assert script_optimizer(builder.neb_script) == method
         assert builder.starting_path.numsteps == 5
         assert "neb_climbing_after" in builder.neb_script.get_content()
+
+    form.draft_fields["neb_relax_endpoints"].value = True
+    button.click()
+    assert "SIESTA NEB 1" in form.children[-1].value, form.children[-1].value
+    parent = submitted.pop()
+    assert parent.anchors["image_0"].pk == editor.initial_row.pk.value
+    assert parent.anchors["image_1"].pk == editor.last_row.pk.value
+    assert parent.intermediates.value == 3
+    assert "starting_path" not in parent
+    assert script_optimizer(parent.neb_script) == "lbfgs"
+    from empasiesta_tools.neb_endpoints import endpoint_builder
+
+    for role, structure in (("initial", parent.anchors["image_0"]), ("final", parent.anchors["image_1"])):
+        relax = endpoint_builder(parent, structure, role)
+        assert relax.structure.uuid == structure.uuid
+        assert relax.code.uuid == parent.code.uuid
+        assert relax.options.uuid == parent.options.uuid
+        assert relax.kpoints.uuid == parent.kpoints.uuid
+        assert relax.basis.uuid == parent.basis.uuid
+        assert relax.max_walltime_restarts.uuid == parent.max_walltime_restarts.uuid
+        assert relax.parameters["md-type-of-run"] == "CG"
+        assert all(relax.parameters[k] == v for k, v in parent.parameters.get_dict().items())

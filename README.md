@@ -99,6 +99,16 @@ Click **Show** on the initial endpoint to open the viewer before assigning
 common electronic settings, spin and fixed atoms. The native Lua driver runs to the selected
 force tolerance within the walltime requested in the resource settings.
 
+By default the supplied endpoints stay fixed. Select **Relax both endpoints
+with SIESTA before NEB** to run two fixed-cell CG relaxations in sequence
+with the NEB electronic settings, constraints and force tolerance. Each
+relaxation uses the selected resources and walltime restart budget. The
+app checks both output geometries and the forces on mobile atoms, then
+interpolates between the relaxed endpoints and any supplied intermediate
+structures. Only then does the fixed-end NEB start. The results page
+lists the original and relaxed structure PKs. If a child pauses, inspect
+that child's report before resuming it.
+
 Use **Path optimization → NEB optimizer** to choose one FLOS optimizer
 per moving image. **CG** is the default, with a Polak–Ribière update,
 Powell restart and an L-BFGS line search. **L-BFGS** runs on its own with

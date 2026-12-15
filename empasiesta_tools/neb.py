@@ -13,6 +13,9 @@ import numpy as np
 
 from .pdos import fdf_key
 
+PREPARED_NEB = "aiida.workflows:siesta_app.neb"
+NEB_TYPES = ("aiida.workflows:siesta.baseneb", "aiida.workflows:siesta.neb_recovery", PREPARED_NEB)
+
 
 def replica_structure(path, index):
     """Read one NEB image with the species definitions used by SIESTA."""
@@ -134,7 +137,12 @@ def neb_builder(
     barrier_threshold_ev=None,
     climbing_after=5,
     optimizer="cg",
+    relax_endpoints=False,
 ):
+    if len(anchors) < 2 or intermediates < 0 or (len(anchors) == 2 and intermediates == 0):
+        raise ValueError("A NEB needs two endpoints and at least one internal image.")
+    if relax_endpoints and len(fixed_indices) == len(anchors[0].sites):
+        raise ValueError("A NEB requires at least one mobile atom.")
     validate_pair(anchors[0], base.structure)
     if not np.allclose(
         anchors[0].get_ase().positions,
@@ -180,6 +188,10 @@ def neb_builder(
     workflow = WorkflowFactory("siesta.neb_recovery")
     if "climbing_after" not in workflow.spec().inputs:
         raise ValueError("Update the EMPA SIESTA plugin to support climbing-image control.")
+    if relax_endpoints:
+        from .neb_endpoints import SiestaNEBWorkChain
+
+        workflow = SiestaNEBWorkChain
     native = workflow.get_builder()
     native.climbing_after = orm.Int(climbing_after)
     native.max_walltime_restarts = orm.Int(max_walltime_restarts)
@@ -215,9 +227,13 @@ def neb_builder(
     native.options = orm.Dict(opts)
     native.spring_constant = orm.Float(spring)
     native.neb_script = neb_script(optimizer)
-    native.starting_path = starting_path(
-        orm.Int(intermediates), **{f"image_{i}": n for i, n in enumerate(anchors)}
-    )
+    images = {f"image_{i}": n for i, n in enumerate(anchors)}
+    if relax_endpoints:
+        native.anchors = images
+        native.intermediates = orm.Int(intermediates)
+        native.fixed_indices = orm.List(list(fixed_indices))
+    else:
+        native.starting_path = starting_path(orm.Int(intermediates), **images)
     native.metadata.label = "SIESTA NEB"
     native.metadata.description = base.metadata.description
     return native
