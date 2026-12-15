@@ -214,6 +214,32 @@ def test_neb_page_is_dedicated_to_the_path(configured_submission):
     assert sum(getattr(widget, "description", "") == "Submit SIESTA NEB" for widget in visible) == 1
 
 
+@pytest.mark.parametrize("configured_submission", ["?workflow=neb"], indirect=True)
+def test_show_opens_replica_viewer_even_for_same_pk(configured_submission):
+    from aiida import orm
+    from ase.build import bulk
+
+    scope, _, _ = configured_submission
+    form = scope["neb_form"]
+    if not hasattr(form, "replica_editor"):
+        pytest.skip("Requires the Surfaces replica editor")
+    editor = form.replica_editor
+    manager = scope["structure_selector"]
+    outer = next(w for w in form.children if "Import structures, view replicas and fix atoms" in getattr(w, "titles", ()))
+    inner = next(w for w in manager.children if "View structure" in getattr(w, "titles", ()))
+    for row, a in ((editor.initial_row, 5.43), (editor.last_row, 5.5)):
+        row.pk.value = orm.StructureData(ase=bulk("Si", "diamond", a=a, cubic=True)).store().pk
+        for _ in range(2):
+            outer.selected_index = inner.selected_index = None
+            row.show.click()
+            assert outer.selected_index == inner.selected_index == 0
+            assert manager in outer.children[0].children
+            assert manager.input_structure.pk == row.pk.value
+            assert manager.viewer.displayed_structure.positions == pytest.approx(
+                manager.input_structure.get_ase().positions
+            )
+
+
 def test_fixed_atoms_follow_structure_and_relaxation_mode(configured_submission):
     from aiida import orm
     from ase.build import bulk
@@ -448,6 +474,22 @@ def test_assistant_prepares_native_replica_rows(configured_submission):
         assert registry.call("app_get_state", {})["revision"] == initial["revision"]
     assert "relaxation" not in initial["fields"] and "native_neb" not in initial["fields"]
     assert "neb_initial_pk" in initial["fields"]
+    assert initial["fields"]["neb_climbing_after"] == 5
+    assert initial["fields"]["neb_optimizer"] == "cg"
+    assert initial["fields"]["neb_relax_endpoints"] is False
+    state = draft("app_update_draft", fields={"neb_relax_endpoints": True})
+    assert state["context"]["siesta_neb"]["relax_endpoints_before_neb"] is True
+    assert state["context"]["siesta_neb"]["endpoints"] == "fixed"
+    for method in ("fire", "lbfgs", "cg"):
+        state = draft("app_update_draft", fields={"neb_optimizer": method})
+        context = state["context"]["siesta_neb"]
+        assert context["optimizer"] == method
+        assert context["fire_may_hold_atom_1"] == (method == "fire")
+    assert capabilities["first_climbing_iteration"] == 6
+    for steps in (0, 2):
+        state = draft("app_update_draft", fields={"neb_climbing_after": steps})
+        assert state["context"]["siesta_neb"]["first_climbing_iteration"] == steps + 1
+        assert state["fields"]["neb_climbing_after"] == steps
     a = orm.StructureData(ase=bulk("Si", "diamond", a=5.43)).store()
     b = a.clone()
     shifted = b.get_ase().positions
@@ -480,3 +522,78 @@ def test_assistant_prepares_native_replica_rows(configured_submission):
     assert not state["context"]["siesta_neb"]["initial_in_viewer"]
     assert state["fields"]["neb_final_pk"] == a.pk
     assert not state["execution_actions"]
+
+
+@pytest.mark.parametrize("configured_submission", ["?workflow=neb"], indirect=True)
+def test_neb_submission_passes_optimizer_and_climbing_delay(configured_submission, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from aiida import orm
+    from aiida_siesta.utils.neb_driver import script_optimizer
+    from ase.build import bulk
+    from empasiesta_tools.widgets import neb
+
+    scope, _, _ = configured_submission
+    form = scope["neb_form"]
+    if not hasattr(form, "replica_editor"):
+        pytest.skip("Requires the Surfaces replica editor")
+    editor = form.replica_editor
+    atoms = bulk("Si", "diamond", a=5.43, cubic=True)
+    editor.initial_row.pk.value = orm.StructureData(ase=atoms).store().pk
+    atoms.positions[1, 0] += 0.1
+    editor.last_row.pk.value = orm.StructureData(ase=atoms).store().pk
+    editor.initial_row.show.click()
+    submitted = []
+    def capture(builder):
+        submitted.append(builder)
+        return SimpleNamespace(pk=1, uuid="test-only")
+
+    monkeypatch.setattr(neb, "submit", capture)
+    button = next(w for w in form.children if getattr(w, "description", "") == "Submit SIESTA NEB")
+    optimizer = form.draft_fields["neb_optimizer"]
+    assert optimizer.value == "cg"
+
+    async def click_from_notebook():
+        button.click()
+        assert button.disabled
+        await button.task
+        assert not button.disabled
+
+    for delay, method in ((0, "cg"), (2, "fire"), (5, "lbfgs")):
+        optimizer.value = method
+        warning = form.children[form.children.index(optimizer) + 1].value
+        assert ("atom 1" in warning and "flos/optima/fire.lua" in warning) == (method == "fire")
+        form.draft_fields["neb_climbing_after"].value = delay
+        if method == "fire":
+            asyncio.run(click_from_notebook())
+        else:
+            button.click()
+        assert "SIESTA NEB 1" in form.children[-1].value, form.children[-1].value
+        builder = submitted.pop()
+        assert builder.climbing_after.value == delay
+        assert script_optimizer(builder.neb_script) == method
+        assert builder.starting_path.numsteps == 5
+        assert "neb_climbing_after" in builder.neb_script.get_content()
+
+    form.draft_fields["neb_relax_endpoints"].value = True
+    button.click()
+    assert "SIESTA NEB 1" in form.children[-1].value, form.children[-1].value
+    parent = submitted.pop()
+    assert parent.anchors["image_0"].pk == editor.initial_row.pk.value
+    assert parent.anchors["image_1"].pk == editor.last_row.pk.value
+    assert parent.intermediates.value == 3
+    assert "starting_path" not in parent
+    assert script_optimizer(parent.neb_script) == "lbfgs"
+    from empasiesta_tools.neb_endpoints import endpoint_builder
+
+    for role, structure in (("initial", parent.anchors["image_0"]), ("final", parent.anchors["image_1"])):
+        relax = endpoint_builder(parent, structure, role)
+        assert relax.structure.uuid == structure.uuid
+        assert relax.code.uuid == parent.code.uuid
+        assert relax.options.uuid == parent.options.uuid
+        assert relax.kpoints.uuid == parent.kpoints.uuid
+        assert relax.basis.uuid == parent.basis.uuid
+        assert relax.max_walltime_restarts.uuid == parent.max_walltime_restarts.uuid
+        assert relax.parameters["md-type-of-run"] == "CG"
+        assert all(relax.parameters[k] == v for k, v in parent.parameters.get_dict().items())

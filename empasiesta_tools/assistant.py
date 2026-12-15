@@ -42,6 +42,7 @@ def history_link(selection):
     """Open the selected native viewer from History, including the requested analysis."""
     from aiida import orm
     from aiida.common.exceptions import NotExistent
+    from .neb import NEB_TYPES
 
     identifier = selection.get("process_uuid")
     if not identifier:
@@ -54,10 +55,7 @@ def history_link(selection):
     query = {"uuid": node.uuid, "assistant_session": selection["assistant_session"]}
     if not isinstance(node, orm.ProcessNode):
         return None
-    if node.process_type in (
-        "aiida.workflows:siesta.baseneb",
-        "aiida.workflows:siesta.neb_recovery",
-    ):
+    if node.process_type in NEB_TYPES:
         if workflow not in ("history", "neb_results"):
             return None
         notebook = "view_neb.ipynb"
@@ -87,12 +85,16 @@ def _neb_context(form, manager):
     initial_pk = editor.initial_row.pk.value
     return {
         "engine": "SIESTA/FLOS",
+        "optimizer": form.draft_fields["neb_optimizer"].value,
+        "fire_may_hold_atom_1": form.draft_fields["neb_optimizer"].value == "fire",
         "endpoints": "fixed",
+        "relax_endpoints_before_neb": form.draft_fields["neb_relax_endpoints"].value,
         "automatic_frame_alignment": False,
         "automatic_rotation_removal": False,
         "image_evaluation": "sequential",
         "mpi_scope": "single image",
         "planned_images": 1 + intervals * (1 + images),
+        "first_climbing_iteration": form.draft_fields["neb_climbing_after"].value + 1,
         "initial_in_viewer": (
             initial_pk > 0
             and getattr(source, "pk", None) == initial_pk

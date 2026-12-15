@@ -99,6 +99,37 @@ Click **Show** on the initial endpoint to open the viewer before assigning
 common electronic settings, spin and fixed atoms. The native Lua driver runs to the selected
 force tolerance within the walltime requested in the resource settings.
 
+By default the supplied endpoints stay fixed. Select **Relax both endpoints
+with SIESTA before NEB** to run two fixed-cell CG relaxations in sequence
+with the NEB electronic settings, constraints and force tolerance. Each
+relaxation uses the selected resources and walltime restart budget. The
+app checks both output geometries and the forces on mobile atoms, then
+interpolates between the relaxed endpoints and any supplied intermediate
+structures. Only then does the fixed-end NEB start. The results page
+lists the original and relaxed structure PKs. If a child pauses, inspect
+that child's report before resuming it.
+
+Use **Path optimization → NEB optimizer** to choose one FLOS optimizer
+per moving image. **CG** is the default, with a Polak–Ribière update,
+Powell restart and an L-BFGS line search. **L-BFGS** runs on its own with
+an initial inverse Hessian scale of 1/50. **FIRE** uses the global direction
+and displacement correction with an initial time step of 1 fs from the
+[FLOS NEB example](https://github.com/siesta-project/flos/blob/756672a6d3437d65cfc094e24e28f390fe50e315/examples/neb_simple.lua#L59-L67).
+The selected optimizer travels with the stored Lua script on every attempt.
+
+**FIRE can hold atom 1 in place.** For each image, [FLOS 0.2.2](https://github.com/siesta-project/flos/blob/756672a6d3437d65cfc094e24e28f390fe50e315/flos/optima/fire.lua#L229-L254)
+checks convergence first. If every atom has a nonzero NEB force, FIRE
+then zeros the force on atom 1 for the step. Check that this behavior
+is appropriate for the first site in your atom ordering.
+
+**NEB steps before climbing** sets the number of ordinary NEB iterations in
+FLOS. The default is 5. Iteration 6 can then use a climbing image. Set 0 to
+start immediately. FLOS selects qualifying local maxima of the energy profile.
+The global iteration counter continues across walltime restarts. New runs
+cannot finish on force convergence during warm-up. If the forces converge
+without a qualifying maximum, inspect the paused workflow and the energy
+profile before deciding how to continue.
+
 The calculation computer needs a Lua-enabled SIESTA and FLOS, including its
 middleclass submodule. The tested localhost installation uses the following
 command, run once in the notebook terminal.
@@ -124,13 +155,24 @@ pauses immediately. A missing or inconsistent checkpoint requires inspection.
 For force convergence alone, leave **Barrier tolerance (eV)** empty. Entering
 a positive tolerance also permits acceptance at a walltime if both directional
 barriers satisfy it. For each of the last three consecutive verified profiles
-after the FLOS climbing-image warmup, the forward barrier is the highest image
+with an active climbing image, the forward barrier is the highest image
 energy minus the initial energy, and the reverse barrier uses the final energy.
 The range of each series must fit the tolerance. A repeated checkpoint counts
 once. If fresh SCFs change the replica energies at the repeated geometry,
 the stability window starts again. History shows both ranges and the maximum NEB force and identifies which
 criterion ended the workflow. Earlier native NEBs retain their original
 outputs and can still be opened from History.
+
+The NEB viewer downloads the displayed path or one selected image as Extended
+XYZ. The path file contains one frame per replica in order, including both
+endpoints. It represents one iteration of the optimizer. Previewing and
+downloading leave the database unchanged.
+
+Use **Save image … in AiiDA** to create one reusable StructureData with links
+to its trajectory and zero-based image index. **PK · View & export** opens
+the saved structure from the slider or the replica overview. Reopening the
+same path reuses the saved PK. Restarting uses the checkpoint trajectory
+directly and does not require this step.
 
 ### AI assistant
 
