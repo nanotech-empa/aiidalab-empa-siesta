@@ -209,5 +209,5 @@ def test_neb_viewer_opens_and_changes_replica(aiida_profile_clean):
     path.base.links.add_incoming(run, LinkType.RETURN, "neb_output_package")
     widget = result_widget(run.uuid)
     assert "convergence unconfirmed" in widget.children[0].value
-    widget.children[2].value = 2
-    assert widget.children[3].structure.get_chemical_symbols() == ["H"]
+    widget.image_slider.value = 2
+    assert widget.structure_viewer.structure.get_chemical_symbols() == ["H"]

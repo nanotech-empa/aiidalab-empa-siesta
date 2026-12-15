@@ -1,5 +1,7 @@
 """Replica editor and result viewer for the SIESTA native NEB workflow."""
 
+import asyncio
+from base64 import b64encode
 from html import escape
 from pathlib import Path
 
@@ -8,8 +10,9 @@ from aiida.engine import submit
 import ipywidgets as ipw
 import numpy as np
 import plotly.graph_objects as go
+from plumpy import run_with_portal
 
-from ..neb import neb_builder
+from ..neb import extract_neb_image, neb_builder, replica_structure, replica_xyz, saved_replicas
 
 
 def submission_panel(manager, prepare, constraints, *, electronic_settings, job_settings):
@@ -188,9 +191,18 @@ def submission_panel(manager, prepare, constraints, *, electronic_settings, job_
     return form
 
 
+def _xyz_download(path, index=None):
+    label = "path" if index is None else f"image {index}"
+    filename = f"siesta-neb-{path.pk}-{label.replace(' ', '-')}.xyz"
+    data = b64encode(replica_xyz(path, index).encode()).decode("ascii")
+    return (
+        f'<a download="{filename}" href="data:application/octet-stream;base64,{data}">'
+        f'Download {label} (.xyz)</a>'
+    )
+
+
 def result_widget(identifier):
     from aiidalab_widgets_base.viewers import StructureDataViewer
-    from aiida.orm.nodes.data.structure import Kind
 
     work = orm.load_node(identifier)
     if work.process_type not in (
@@ -317,55 +329,118 @@ def result_widget(identifier):
         description="Image", min=0, max=path.numsteps - 1, continuous_update=False
     )
     viewer = StructureDataViewer()
+    selected_replica = ipw.HTML(layout=ipw.Layout(margin="0 0 0 10px"))
+    replicas = saved_replicas(path)
+    download_path = ipw.HTML(_xyz_download(path))
+    download_image = ipw.HTML(layout=ipw.Layout(margin="0 14px"))
+    save = ipw.Button(icon="database", button_style="warning", layout={"width": "auto"})
+    notice = ipw.HTML()
+    previews = []
+
+    def replica_link(index):
+        ref = replicas.get(index)
+        if not ref:
+            return ""
+        return (
+            f'<a href="./export_structure.ipynb?uuid={ref["uuid"]}" target="_blank" '
+            f'rel="noopener">PK {ref["pk"]} · View &amp; export</a>'
+        )
+
+    def update_actions():
+        index = image.value
+        selected_replica.value = replica_link(index)
+        save.description = f"Save image {index} in AiiDA"
+        save.layout.display = "none" if index in replicas else ""
+        notice.value = (
+            "" if index in replicas else
+            f"<b>Saving image {index}</b> creates a permanent StructureData node in AiiDA. "
+            "Preview and Extended XYZ downloads leave the database unchanged."
+        )
 
     def show(_=None):
         traj = orm.load_node(path_uuid)
-        kinds = [Kind(raw=k) for k in traj.base.attributes.get("kinds")]
-        atoms = traj.get_step_structure(image.value, custom_kinds=kinds).get_ase()
-        viewer.structure = atoms
+        viewer.structure = replica_structure(traj, image.value).get_ase()
+        download_image.value = _xyz_download(traj, image.value)
+        update_actions()
         graph.data[0].marker.size = [
             13 if idx == image.value else 7 for idx in range(traj.numsteps)
         ]
 
     image.observe(show, names="value")
     show()
-    overview = ipw.Output()
+    overview = ipw.HTML()
     thumbnails = ipw.Button(
         description="Show replica overview", layout={"width": "auto"}
     )
 
     def show_overview(_):
-        from IPython.display import display
-
-        with overview:
-            overview.clear_output(wait=True)
-            try:
-                from surfaces_tools.utils import ase_to_thumbnail
-            except ImportError:
-                print("Install Empa Surfaces for the replica thumbnail overview.")
-                return
+        try:
+            from surfaces_tools.utils import ase_to_thumbnail
+        except ImportError:
+            overview.value = "Install Empa Surfaces for the replica thumbnail overview."
+            return
+        if not previews:
             traj = orm.load_node(path_uuid)
-            kinds = [Kind(raw=k) for k in traj.base.attributes.get("kinds")]
-            cards = []
-            for i in range(traj.numsteps):
-                atoms = traj.get_step_structure(i, custom_kinds=kinds).get_ase()
-                thumbnail = ase_to_thumbnail(atoms)
-                cards.append(
-                    f'<figure><img width="140" src="data:image/png;base64,{thumbnail}">'
-                    f"<figcaption>Image {i} · {energies[i] - energies[0]:.4f} eV</figcaption></figure>"
-                )
-            display(
-                ipw.HTML(
-                    '<div style="display:flex;flex-wrap:wrap">'
-                    + "".join(cards)
-                    + "</div>"
-                )
+            previews.extend([
+                ase_to_thumbnail(replica_structure(traj, i).get_ase())
+                for i in range(traj.numsteps)
+            ])
+        cards = []
+        for i, thumbnail in enumerate(previews):
+            cards.append(
+                f'<figure><img width="140" alt="Image {i}" src="data:image/png;base64,{thumbnail}">'
+                f"<figcaption>Image {i} · {energies[i] - energies[0]:.4f} eV<br>"
+                f"{replica_link(i)}</figcaption></figure>"
             )
+        overview.value = '<div style="display:flex;flex-wrap:wrap">' + "".join(cards) + "</div>"
 
+    def store_image(index):
+        try:
+            traj = orm.load_node(path_uuid)
+            # A different viewer may have already saved this image.
+            replicas.update(saved_replicas(traj))
+            if index not in replicas:
+                structure = extract_neb_image(traj, orm.Int(index))
+                replicas[index] = {"pk": structure.pk, "uuid": structure.uuid}
+            update_actions()
+            if previews:
+                show_overview(None)
+        except Exception as exc:
+            notice.value = f"Could not save image {index}. {escape(str(exc))}"
+        finally:
+            save.disabled = False
+            image.disabled = False
+
+    def save_selected(_):
+        if save.disabled:
+            return
+        image.disabled = save.disabled = True
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            store_image(image.value)
+        else:
+            # Jupyter widget callbacks run outside the portal AiiDA opens for cells.
+            save.task = loop.create_task(run_with_portal(store_image, image.value))
+
+    save.on_click(save_selected)
     thumbnails.on_click(show_overview)
-    widget = ipw.VBox([status, graph, image, viewer, *monitor, thumbnails, overview])
+    selection = ipw.HBox(
+        [image, download_image, download_path, save, selected_replica],
+        layout=ipw.Layout(flex_flow="row wrap", align_items="center"),
+    )
+    widget = ipw.VBox(
+        [status, graph, selection, notice, viewer, *monitor, thumbnails, overview]
+    )
+    widget.image_slider = image
+    widget.replica_link = selected_replica
+    widget.save_replica = save
+    widget.download_replica = download_image
+    widget.download_path = download_path
+    widget.structure_viewer = viewer
     widget.checkpoint_summary = {
         "process_uuid": work.uuid, "path_uuid": path_uuid, "state": state,
+        "saved_replicas": replicas,
         "attempts": len(jobs), "iteration": path.base.attributes.get("neb_iterations"),
         "barrier_forward_ev": float(forward), "barrier_reverse_ev": float(reverse),
         "max_internal_force_ev_ang": float(max(forces[1:-1])),

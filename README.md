@@ -99,6 +99,10 @@ Click **Show** on the initial endpoint to open the viewer before assigning
 common electronic settings, spin and fixed atoms. The native Lua driver runs to the selected
 force tolerance within the walltime requested in the resource settings.
 
+The SIESTA NEB driver uses conjugate gradients (CG) with an L-BFGS line
+search for each moving image. The form does not currently offer FIRE or
+standalone L-BFGS.
+
 **NEB steps before climbing** sets the number of ordinary NEB iterations in
 FLOS. The default is 5. Iteration 6 can then use a climbing image. Set 0 to
 start immediately. FLOS selects qualifying local maxima of the energy profile.
@@ -139,6 +143,17 @@ once. If fresh SCFs change the replica energies at the repeated geometry,
 the stability window starts again. History shows both ranges and the maximum NEB force and identifies which
 criterion ended the workflow. Earlier native NEBs retain their original
 outputs and can still be opened from History.
+
+The NEB viewer downloads the displayed path or one selected image as Extended
+XYZ. The path file contains one frame per replica in order, including both
+endpoints. It represents one iteration of the optimizer. Previewing and
+downloading leave the database unchanged.
+
+Use **Save image … in AiiDA** to create one reusable StructureData with links
+to its trajectory and zero-based image index. **PK · View & export** opens
+the saved structure from the slider or the replica overview. Reopening the
+same path reuses the saved PK. Restarting uses the checkpoint trajectory
+directly and does not require this step.
 
 ### AI assistant
 

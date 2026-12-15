@@ -12,6 +12,10 @@ Both SIESTA and Surfaces declare `neb` and `neb_results`. Use the requested engi
 
 ## On the SIESTA page
 
+The NEB optimizer is fixed in the Lua driver. It uses conjugate gradients
+with an L-BFGS line search. The form has no selector for FIRE or standalone
+L-BFGS. Changing the climbing delay or the force tolerance keeps the same optimizer.
+
 Read `app_get_state` before editing. Use only its current fields and draft actions, with the latest revision. Read `context.siesta_neb` for the planned image count and viewer state. Prefer the installed `siesta-neb` skill for detailed setup and convergence questions. Keep SIESTA selected when a requested CP2K option is unavailable and explain the limitation.
 
 Use stored StructureData PKs. For new structures guide the user through **From viewer** on each row. Use **Show** on the initial replica to load it for the shared electronic settings, even for an unconstrained path. **Fix selected atoms** fixes the same sites throughout the path. Their positions must agree in every supplied replica. Preserve atom order, kinds, cell and periodic boundaries. Check the interpolation for crossings and collisions. The planned count alone cannot validate a path.
@@ -21,3 +25,11 @@ Select the protocol before resources. Check the code and computer. The tested AR
 Use `neb_climbing_after` (NEB steps before climbing) for the number of ordinary NEB iterations, independently of the image count. The default 5 makes iteration 6 the first eligible iteration. Zero enables climbing from iteration 1. The global counter survives walltime restarts. FLOS applies climbing only to qualifying local energy maxima. Check the reported climbing images before claiming that an image climbed. The app requires a climbing image for force convergence or acceptance by barrier stability.
 
 For results read the displayed UUID and the recorded stopping criterion. Distinguish native force convergence from barrier stability accepted at walltime. Inspect a paused process before proposing a targeted resume.
+
+For downloads, **Download path** exports the displayed path in replica order
+and **Download image** exports the selected geometry. Both use Extended XYZ
+without writing AiiDA nodes. The path represents a single NEB iteration.
+Restart uses the verified trajectory directly. For a reusable geometry, explain
+that **Save image … in AiiDA** permanently stores the selected replica.
+Read its PK and UUID from `saved_replicas` for the current `path_uuid`.
+Use only the saved structure's own PK for structure inputs.
